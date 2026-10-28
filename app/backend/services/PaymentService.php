@@ -120,7 +120,7 @@ class PaymentService
         $conn = Database::getConnection();
         $stmt = $conn->prepare("
             SELECT 
-                p.id AS payment_id, p.tx_ref, p.method, p.coin, p.address, p.bank_name, p.account_number, p.upi_id, p.ifsc_code, p.branch, p.amount, p.status, p.date,
+                p.id AS payment_id, p.tx_ref, p.method, p.coin, p.address, p.bank_name, p.account_number, p.upi_id, p.ifsc_code, p.branch, p.amount, p.status, p.proof, p.date,
                 u.id AS user_id, u.fname, u.lname, u.email
             FROM 
                 payments p
@@ -147,7 +147,7 @@ class PaymentService
         $conn = Database::getConnection();
         $stmt = $conn->prepare("
             SELECT 
-                p.id AS payment_id, p.tx_ref, p.method, p.amount, p.coin, p.bank_name, p.account_number, p.upi_id, p.date,
+                p.id AS payment_id, p.tx_ref, p.method, p.amount, p.coin, p.bank_name, p.account_number, p.upi_id, p.proof, p.date,
                 u.id AS user_id, u.fname, u.lname, u.email
             FROM 
                 payments p
@@ -263,6 +263,59 @@ class PaymentService
         }
 
         Response::success($payments);
+    }
+
+    public static function saveProofFile($user_id, $fileData)
+    {
+        if (empty($fileData) || !is_string($fileData)) {
+            return null;
+        }
+
+        // Check if base64 data URI format
+        if (!preg_match('/^data:([^;]+);base64,(.+)$/', $fileData, $matches)) {
+            return null;
+        }
+
+        $mimeType = strtolower(trim($matches[1]));
+        $base64Data = $matches[2];
+
+        $allowed_mime_types = [
+            'image/jpeg' => 'jpg',
+            'image/jpg'  => 'jpg',
+            'image/png'  => 'png',
+            'image/webp' => 'webp',
+            'application/pdf' => 'pdf'
+        ];
+
+        if (!isset($allowed_mime_types[$mimeType])) {
+            return null;
+        }
+
+        $extension = $allowed_mime_types[$mimeType];
+        $fileContent = base64_decode($base64Data);
+        if ($fileContent === false) {
+            return null;
+        }
+
+        // Limit to 5MB
+        if (strlen($fileContent) > 5 * 1024 * 1024) {
+            return null;
+        }
+
+        $upload_dir = __DIR__ . '/../uploads/proofs/';
+        if (!is_dir($upload_dir)) {
+            mkdir($upload_dir, 0755, true);
+        }
+
+        $filename = 'proof_' . time() . '_' . $user_id . '_' . bin2hex(random_bytes(4)) . '.' . $extension;
+        $file_path = $upload_dir . $filename;
+        $relative_path = 'uploads/proofs/' . $filename;
+
+        if (file_put_contents($file_path, $fileContent)) {
+            return $relative_path;
+        }
+
+        return null;
     }
 }
 

@@ -92,6 +92,16 @@ class PaymentController {
             Response::error($kycStatus['error_message'] ?? 'KYC verification required', 403);
         }
 
+        // Preserve raw proof base64 without htmlspecialchars
+        if (!empty($rawInput['proof'])) {
+            $input['proof'] = $rawInput['proof'];
+        }
+
+        $proofSetting = PlatformService::getSetting('upload_deposit_proof', 'optional');
+        if ($proofSetting === 'required' && empty($input['proof'])) {
+            Response::error('Payment proof is required for this deposit.', 422);
+        }
+
         CryptoPaymentService::createCryptoPayment($user_id, $input);
     }
 
@@ -109,6 +119,16 @@ class PaymentController {
         $kycStatus = KycService::checkUserKycPermission('deposit', $user_id);
         if(!$kycStatus['has_access']) {
             Response::error($kycStatus['error_message'] ?? 'KYC verification required', 403);
+        }
+
+        // Preserve raw proof base64 without htmlspecialchars
+        if (!empty($rawInput['proof'])) {
+            $input['proof'] = $rawInput['proof'];
+        }
+
+        $proofSetting = PlatformService::getSetting('upload_deposit_proof', 'optional');
+        if ($proofSetting === 'required' && empty($input['proof'])) {
+            Response::error('Payment proof is required for this deposit.', 422);
         }
 
         BankAccountsService::createBankPayment($user_id, $input);

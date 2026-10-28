@@ -206,14 +206,20 @@ class BankAccountsService
         $date = gmdate('Y-m-d H:i:s');
         $payment_type = 'Bank Transfer';
 
-        $stmt = $conn->prepare("INSERT INTO payments (user_id, account, amount, tx_ref, method, status, bank_name, account_number, ifsc_code, branch, type, payment_type, date)
-                                VALUES (?, ?, ?, ?, 'bank', 'pending', ?, ?, ?, ?, 'credit', ?, ?)");
+        $proofPath = null;
+        if (!empty($input['proof'])) {
+            require_once __DIR__ . '/PaymentService.php';
+            $proofPath = PaymentService::saveProofFile($user_id, $input['proof']);
+        }
+
+        $stmt = $conn->prepare("INSERT INTO payments (user_id, account, amount, tx_ref, method, status, bank_name, account_number, ifsc_code, branch, type, payment_type, proof, date)
+                                VALUES (?, ?, ?, ?, 'bank', 'pending', ?, ?, ?, ?, 'credit', ?, ?, ?)");
 
         if (!$stmt) {
             Response::error('Bank payment initiation failed.', 500);
         }
 
-        $stmt->bind_param("isdsssssss", $user_id, $account_id, $amount, $tx_ref, $bank_name, $account_number, $ifsc_code, $branch, $payment_type, $date);
+        $stmt->bind_param("isdssssssss", $user_id, $account_id, $amount, $tx_ref, $bank_name, $account_number, $ifsc_code, $branch, $payment_type, $proofPath, $date);
 
         if (!$stmt->execute()) {
             $stmt->close();

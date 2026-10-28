@@ -53,14 +53,20 @@ class CryptoPaymentService
         $tx_ref = uniqid("tx_");
         $date = gmdate('Y-m-d H:i:s');
     
-        $stmt = $conn->prepare("INSERT INTO payments (user_id, account, amount, tx_ref, method, status, address, coin, date)
-                                VALUES (?, ?, ?, ?, 'crypto', 'pending', ?, ?, ?)");
+        $proofPath = null;
+        if (!empty($input['proof'])) {
+            require_once __DIR__ . '/PaymentService.php';
+            $proofPath = PaymentService::saveProofFile($user_id, $input['proof']);
+        }
+
+        $stmt = $conn->prepare("INSERT INTO payments (user_id, account, amount, tx_ref, method, status, address, coin, proof, date)
+                                VALUES (?, ?, ?, ?, 'crypto', 'pending', ?, ?, ?, ?)");
     
         if (!$stmt) {
           Response::error('Crypto payment failed', 500);
         }
     
-        $stmt->bind_param("isdssss", $user_id, $account_id, $amount, $tx_ref, $address, $coin, $date);
+        $stmt->bind_param("isdsssss", $user_id, $account_id, $amount, $tx_ref, $address, $coin, $proofPath, $date);
     
         if (!$stmt->execute()) {
           Response::error('Could not create crypto payment.', 500);

@@ -30,6 +30,8 @@ class PlatformService {
         $paypalClientSecret = !empty($keys['paypal']['client_secret']) ? trim($keys['paypal']['client_secret']) : '';
         $settings['paypal_available'] = (!empty($paypalClientId) && !empty($paypalClientSecret));
 
+        $settings['upload_deposit_proof'] = $settings['upload_deposit_proof'] ?? 'optional';
+
         Response::success($settings);
     }
 
@@ -65,6 +67,10 @@ class PlatformService {
 
         while ($row = $result->fetch_assoc()) {
             $settings[$row['key']] = $row['value'];
+        }
+
+        if (!isset($settings['upload_deposit_proof'])) {
+            $settings['upload_deposit_proof'] = 'optional';
         }
 
         self::$cache = $settings;
