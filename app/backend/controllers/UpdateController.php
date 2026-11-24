@@ -34,10 +34,17 @@ class UpdateController {
         
         if(file_exists($changelogFile)) {
             $fileContent = file_get_contents($changelogFile);
-            Response::success($fileContent);
+            $response = [
+                'fileContent' => $fileContent,
+                'status' => 'found',
+            ];
         } else {
-            Response::error('Changelog not found', 404);
+            $response = [
+                'fileContent' => '',
+                'status' => 'not found',
+            ];
         }
+        Response::success($response);
     }
 
     public static function removeCurrentChangelog() {

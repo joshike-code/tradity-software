@@ -1,5 +1,20 @@
 RewriteEngine On
 
+# Preserve custom authorization & payment gateway webhook signature headers on Apache/cPanel/LiteSpeed
+CGIPassAuth On
+<IfModule mod_setenvif.c>
+    SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
+    SetEnvIf X-HMAC-SHA256-SIGNATURE "(.*)" HTTP_X_HMAC_SHA256_SIGNATURE=$1
+    SetEnvIf Stripe-Signature "(.*)" HTTP_STRIPE_SIGNATURE=$1
+    SetEnvIf X-Razorpay-Signature "(.*)" HTTP_X_RAZORPAY_SIGNATURE=$1
+    SetEnvIf X-Paystack-Signature "(.*)" HTTP_X_PAYSTACK_SIGNATURE=$1
+    SetEnvIf PayPal-Transmission-Sig "(.*)" HTTP_PAYPAL_TRANSMISSION_SIG=$1
+    SetEnvIf PayPal-Transmission-Id "(.*)" HTTP_PAYPAL_TRANSMISSION_ID=$1
+    SetEnvIf PayPal-Transmission-Time "(.*)" HTTP_PAYPAL_TRANSMISSION_TIME=$1
+    SetEnvIf PayPal-Cert-Url "(.*)" HTTP_PAYPAL_CERT_URL=$1
+    SetEnvIf PayPal-Auth-Algo "(.*)" HTTP_PAYPAL_AUTH_ALGO=$1
+</IfModule>
+
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteCond %{REQUEST_FILENAME} !-d
 
