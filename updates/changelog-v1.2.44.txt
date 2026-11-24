@@ -1,0 +1,1 @@
+*Fixed http_response error that blocks app in nginx environment
