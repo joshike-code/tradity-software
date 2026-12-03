@@ -66,13 +66,31 @@ class UpdateService
         return json_decode($response, true);
     }
 
-    public static function getLatestUpdate(): array {
-        $currentVersionLine = file_get_contents(self::$versionFile);
-        if (preg_match('/version=([\d\.]+)/', $currentVersionLine, $matches)) {
-            $currentVersion = $matches[1];
-        } else {
-            $currentVersion = '0.0.0';
+    private static function getCurrentVersion(): string
+    {
+        $currentVersionLine = @file_get_contents(self::$versionFile);
+        if ($currentVersionLine !== false && preg_match('/version=([\d\.]+)/', $currentVersionLine, $matches)) {
+            return $matches[1];
         }
+        return '0.0.0';
+    }
+
+    private static function getMajorVersion(string $version): int
+    {
+        $parts = explode('.', ltrim(trim($version), 'vV'));
+        return (int)($parts[0] ?? 0);
+    }
+
+    private static function isVersionAllowedForCurrent(string $candidateVersion, string $currentVersion): bool
+    {
+        if (self::getMajorVersion($currentVersion) === 1) {
+            return self::getMajorVersion($candidateVersion) === 1;
+        }
+        return true;
+    }
+
+    public static function getLatestUpdate(): array {
+        $currentVersion = self::getCurrentVersion();
 
         $config = self::getConfig();
         $apiUrl = "https://api.github.com/repos/" . $config['owner'] . "/" . $config['repo'] . "/contents/" . $config['folder'];
@@ -86,6 +104,10 @@ class UpdateService
         foreach ($files as $file) {
             if ($file['type'] === 'file' && preg_match('/updatev(\d+\.\d+\.\d+)\.zip$/', $file['name'], $match)) {
                 $version = $match[1];
+
+                if (!self::isVersionAllowedForCurrent($version, $currentVersion)) {
+                    continue;
+                }
 
                 // Track latest version info
                 if (version_compare($version, $latestVersion, '>')) {
@@ -107,6 +129,16 @@ class UpdateService
                     ];
                 }
             }
+        }
+
+        if (empty($zipFileData)) {
+            return [
+                'version' => $currentVersion,
+                'zip' => '',
+                'size' => 0,
+                'updated_at' => '',
+                'changelog' => ''
+            ];
         }
 
         // Sort uninstalled versions (oldest to newest)
@@ -216,6 +248,9 @@ class UpdateService
         foreach ($files as $file) {
             if ($file['type'] === 'file' && preg_match('/updatev(\d+\.\d+\.\d+)\.zip$/', $file['name'], $match)) {
                 $version = $match[1];
+                if (!self::isVersionAllowedForCurrent($version, $currentVersion)) {
+                    continue;
+                }
                 if (version_compare($version, $currentVersion, '>')) {
                     $updates[$version] = [
                         'version' => $version,
@@ -233,12 +268,7 @@ class UpdateService
     }
 
     public static function applyUpdate(array $input = []) {
-        $currentVersionLine = file_get_contents(self::$versionFile);
-        if (preg_match('/version=([\d\.]+)/', $currentVersionLine, $matches)) {
-            $currentVersion = $matches[1];
-        } else {
-            $currentVersion = '0.0.0';
-        }
+        $currentVersion = self::getCurrentVersion();
 
         $updates = self::getAvailableUpdates($currentVersion);
 
@@ -251,6 +281,9 @@ class UpdateService
         foreach ($updates as $update) {
             $zipUrl = $update['zip'];
             $version = $update['version'];
+            if (!self::isVersionAllowedForCurrent($version, $currentVersion)) {
+                continue;
+            }
             $date = $update['updated_at'] ?? date('c');
 
             self::setStatus('updating', "Downloading version $version...");
@@ -465,6 +498,7 @@ class UpdateService
     public static function getAllChangelogs(): array
     {
         try {
+            $currentVersion = self::getCurrentVersion();
             $config = self::getConfig();
 
             // API Call #1: Get folder contents (fetchJson handles caching)
@@ -486,6 +520,9 @@ class UpdateService
                 // Find version ZIP files
                 if ($file['type'] === 'file' && preg_match('/updatev(\d+\.\d+\.\d+)\.zip$/', $file['name'], $match)) {
                     $version = $match[1];
+                    if (!self::isVersionAllowedForCurrent($version, $currentVersion)) {
+                        continue;
+                    }
                     
                     // Track latest version
                     if (version_compare($version, $latestVersion, '>')) {
@@ -506,6 +543,9 @@ class UpdateService
                 // Find changelog files - create entries even if no ZIP exists
                 if ($file['type'] === 'file' && preg_match('/changelog-v(\d+\.\d+\.\d+)\.txt$/', $file['name'], $match)) {
                     $version = $match[1];
+                    if (!self::isVersionAllowedForCurrent($version, $currentVersion)) {
+                        continue;
+                    }
                     
                     // Track latest version for changelog files too
                     if (version_compare($version, $latestVersion, '>')) {
