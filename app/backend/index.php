@@ -59,6 +59,18 @@ switch($request) {
         require 'routes/platform.php';
         break;
 
+    case $host.'api/public/payment_methods':
+        require 'routes/public/paymentMethods.php';
+        break;
+
+    case $host.'api/public/plans':
+        require 'routes/public/plans.php';
+        break;
+
+    case $host.'api/public/office_locations':
+        require 'routes/public/officeLocations.php';
+        break;
+
     case $host.'api/register':
         require 'routes/register.php';
         break;
@@ -85,6 +97,10 @@ switch($request) {
 
     case $host.'api/password':
         require 'routes/password.php';
+        break;
+
+    case $host.'api/passkeys':
+        require 'routes/passkeys.php';
         break;
 
     case $host.'api/online_activity':
@@ -147,6 +163,50 @@ switch($request) {
         require 'routes/withdraw.php';
         break;
 
+    case $host.'api/transfer':
+        require 'routes/transfer.php';
+        break;
+
+    case $host.'api/plans':
+        require 'routes/plans.php';
+        break;
+
+    case $host.'api/options/statement':
+        require 'routes/optionsStatement.php';
+        break;
+
+    case $host.'api/options/markets':
+        require 'routes/optionsMarkets.php';
+        break;
+
+    case $host.'api/options/history':
+        require 'routes/optionsHistory.php';
+        break;
+
+    case $host.'api/options/positions':
+        require 'routes/optionsPositions.php';
+        break;
+
+    case $host.'api/options/buy':
+        require 'routes/optionsBuy.php';
+        break;
+
+    case $host.'api/options/sell':
+        require 'routes/optionsSell.php';
+        break;
+
+    case $host.'api/options/automation/status':
+    case $host.'api/options/automation/start':
+    case $host.'api/options/automation/pause':
+    case $host.'api/options/automation/resume':
+    case $host.'api/options/automation/stop':
+        require 'routes/optionsAutomation.php';
+        break;
+
+    case $host.'api/crypto-deposit-info':
+        require 'routes/cryptoDepositInfo.php';
+        break;
+
     case $host.'api/payment':
         require 'routes/payment.php';
         break;
@@ -164,6 +224,7 @@ switch($request) {
         break;
 
     case $host.'api/paystackwebhook':
+    case $host.'api/webhook/paystack':
         require 'routes/paystackWebhook.php';
         break;
 
@@ -178,6 +239,34 @@ switch($request) {
     case $host.'api/webhook/paypal':
     case $host.'api/paypalwebhook':
         require 'routes/paypalWebhook.php';
+        break;
+
+    case $host.'api/webhook/paymento':
+        require 'routes/paymentoWebhook.php';
+        break;
+
+    case $host.'api/webhook/stripe':
+        require 'routes/stripeWebhook.php';
+        break;
+
+    case $host.'api/webhook/razorpay':
+        require 'routes/razorpayWebhook.php';
+        break;
+
+    case $host.'api/webhook/skrill':
+        require 'routes/skrillWebhook.php';
+        break;
+
+    case $host.'api/webhook/airtm':
+        require 'routes/airtmWebhook.php';
+        break;
+
+    case $host.'api/webhook/neteller':
+        require 'routes/netellerWebhook.php';
+        break;
+
+    case $host.'api/webhook/jeton':
+        require 'routes/jetonWebhook.php';
         break;
 
     case $host.'api/config':
@@ -256,8 +345,16 @@ switch($request) {
         require 'routes/admin/paymentWallets.php';
         break;
 
+    case $host.'api/admin/usd_payments':
+        require 'routes/admin/usdPayments.php';
+        break;
+
     case $host.'api/admin/bank_accounts':
         require 'routes/admin/bankAccounts.php';
+        break;
+
+    case $host.'api/admin/office_locations':
+        require 'routes/admin/officeLocations.php';
         break;
 
     case $host.'api/admin/platform':
@@ -276,8 +373,57 @@ switch($request) {
         require 'routes/admin/apiKeys.php';
         break;
 
+    case $host.'api/admin/paymento':
+        require 'routes/admin/paymento.php';
+        break;
+
+    case $host.'api/admin/plans':
+        require 'routes/admin/plans.php';
+        break;
+
+    case $host.'api/admin/options/settings':
+        require 'routes/admin/optionsSettings.php';
+        break;
+
+    case $host.'api/admin/options/markets':
+        require 'routes/admin/optionsMarkets.php';
+        break;
+
+    case $host.'api/admin/options/contracts':
+        require 'routes/admin/optionsContracts.php';
+        break;
+
+    case $host.'api/admin/options/statement':
+        require 'routes/admin/optionsStatement.php';
+        break;
+
+    case $host.'api/admin/options/automations':
+        require 'routes/admin/optionsAutomations.php';
+        break;
+
     case $host.'api/admin/account_trade_stats':
         require 'routes/admin/accountTradeStats.php';
+        break;
+
+    case $host.'api/admin/users/settings':
+        require 'routes/admin/users/settings.php';
+        break;
+
+    // AI & CRM Routes
+    case $host.'api/ai':
+        require 'routes/ai.php';
+        break;
+
+    case $host.'api/crm':
+        require 'routes/crm.php';
+        break;
+
+    case $host.'api/admin/crm':
+        require 'routes/admin/crm.php';
+        break;
+
+    case $host.'api/admin/activity':
+        require 'routes/admin/activity.php';
         break;
 
     case $host.'api/admin/user_stats':
@@ -294,6 +440,22 @@ switch($request) {
 
     case $host.'api/admin/permission':
         require 'routes/admin/permission.php';
+        break;
+
+    case $host.'api/admin/chat/personas':
+        require 'routes/admin/chat.php';
+        break;
+
+    case $host.'api/chat/history':
+        require 'routes/chat.php';
+        break;
+
+    case $host.'api/chat/guest':
+        require 'routes/chat_guest.php';
+        break;
+
+    case $host.'api/chat/personas':
+        require 'routes/chat_personas.php';
         break;
 
     case $host.'api/contact_us':

@@ -14,8 +14,8 @@ require_once __DIR__ . '/../middleware/Validator.php';
 
 class PaymentWalletsController {
 
-    public static function getWallets() {
-        PaymentWalletsService::getAllWallets();
+    public static function getWallets(bool $forUser = false) {
+        PaymentWalletsService::getAllWallets(false, $forUser);
     }
 
     public static function getSelectWallet($id) {
@@ -28,38 +28,33 @@ class PaymentWalletsController {
     }
 
     public static function createWallet() {
-        $rawInput = json_decode(file_get_contents("php://input"), true);
-        $input = SanitizationService::sanitize($rawInput);
-        
-        // Validate Input
-        $rules = [
-            'coin'  => 'required|string',
-            'network'     => 'required|string',
-            'address' => 'required|string'
-        ];
-        $validator = new Validator();
-        $input_errors = Validator::validate($input, $rules);
-        if(!empty($input_errors)) {
-            Response::error(['validation_errors' => $input_errors], 422);
-        }
-
-        PaymentWalletsService::createWallet($input);
+        PaymentWalletsService::createWallet([]);
     }
 
     public static function updateWallet($id) {
         $rawInput = json_decode(file_get_contents("php://input"), true);
         $input = SanitizationService::sanitize($rawInput);
-        
-        // Validate Input
-        $rules = [
-            'coin'  => 'required|string',
-            'network'     => 'required|string',
-            'address' => 'required|string'
-        ];
-        $validator = new Validator();
-        $input_errors = Validator::validate($input, $rules);
-        if(!empty($input_errors)) {
-            Response::error(['validation_errors' => $input_errors], 422);
+
+        if (!is_array($input) || empty($input)) {
+            Response::error('No wallet fields provided to update.', 422);
+        }
+
+        $rules = [];
+        if (array_key_exists('min_amount', $input)) {
+            $rules['min_amount'] = 'required|float';
+        }
+        if (array_key_exists('arrival_time', $input)) {
+            $rules['arrival_time'] = 'null|string';
+        }
+        if (array_key_exists('address', $input)) {
+            $rules['address'] = 'null|string';
+        }
+
+        if (!empty($rules)) {
+            $input_errors = Validator::validate($input, $rules);
+            if (!empty($input_errors)) {
+                Response::error(['validation_errors' => $input_errors], 422);
+            }
         }
 
         PaymentWalletsService::updateWallet($id, $input);

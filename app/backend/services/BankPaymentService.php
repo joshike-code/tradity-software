@@ -9,6 +9,7 @@ require_once __DIR__ . '/../core/response.php';
 require_once __DIR__ . '/../services/BankAccountsService.php';
 require_once __DIR__ . '/../services/TradeAccountService.php';
 require_once __DIR__ . '/../services/TransactionService.php';
+require_once __DIR__ . '/../services/NotificationService.php';
 
 class BankPaymentService
 {
@@ -49,8 +50,8 @@ class BankPaymentService
         $tx_ref = uniqid("tx_");
         $date = gmdate('Y-m-d H:i:s');
     
-        $stmt = $conn->prepare("INSERT INTO payments (user_id, amount, tx_ref, method, status, bank_name, account_number, date)
-                                VALUES (?, ?, ?, 'bank', 'pending', ?, ?, ?)");
+        $stmt = $conn->prepare("INSERT INTO payments (user_id, account, amount, tx_ref, method, status, bank_name, account_number, date)
+                                VALUES (?, 'wallet', ?, ?, 'bank', 'pending', ?, ?, ?)");
     
         if (!$stmt) {
           Response::error('Bank payment failed', 500);
@@ -63,7 +64,9 @@ class BankPaymentService
         }
     
         $stmt->close();
-    
+
+        NotificationService::sendDepositPendingNotification($user_id, (float)$amount, 'Bank Transfer');
+
         return Response::success([
           'message' => 'Payment request submitted for approval',
           'amount' => $amount,
@@ -99,25 +102,13 @@ class BankPaymentService
           Response::error('Status update failed', 500);
         }
 
-        // Update user balance
+        // Update user central wallet balance
         if ($status === 'success') {
-          $updateBalanceSql = "UPDATE accounts SET balance = balance + ? WHERE id_hash = ?";
-          $balanceStmt = $conn->prepare($updateBalanceSql);
-          $balanceStmt->bind_param("ds", $amount, $payment['account']);
-          $balanceStmt->execute();
-          $balanceStmt->close();
-
-          $account = TradeAccountService::getAccountById($payment['user_id'], $payment['account']);
-
-          TransactionService::createTransaction(
-            $payment['user_id'],
-            $payment['account'],
-            'wallet',
-            'deposit',
-            $payment['tx_ref'],
-            "+$amount",
-            $account['balance']
-          );
+          require_once __DIR__ . '/WalletService.php';
+          WalletService::credit((int)$payment['user_id'], floatval($amount), $payment['tx_ref'], 'deposit', false);
+          NotificationService::sendDepositApprovedNotification((int)$payment['user_id'], (float)$amount, 'Bank Transfer');
+        } elseif ($status === 'failed') {
+          NotificationService::sendDepositRejectedNotification((int)$payment['user_id'], (float)$amount);
         }
 
         Response::success([

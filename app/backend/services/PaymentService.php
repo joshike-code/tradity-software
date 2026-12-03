@@ -8,25 +8,53 @@ require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../core/response.php';
 require_once __DIR__ . '/../utility/notify.php';
 require_once __DIR__ . '/../services/TradeAccountService.php';
+require_once __DIR__ . '/../services/WalletService.php';
 
 class PaymentService
 {
+    public static function recordTransfer(
+        int $user_id,
+        string $service,
+        string $direction,
+        float $amount,
+        string $tx_ref,
+        string $description = '',
+        ?mysqli $conn = null
+    ): bool {
+        $db = $conn ?: Database::getConnection();
+        $method = ($direction === 'out') ? 'transfer_out' : 'transfer_in';
+        $type   = ($direction === 'out') ? 'debit' : 'credit';
+        $status = 'success';
+        $date   = gmdate('Y-m-d H:i:s');
+
+        $stmt = $db->prepare(
+            "INSERT INTO payments (user_id, account, method, tx_ref, amount, amount_settled, type, status, description, date)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        );
+        if (!$stmt) {
+            return false;
+        }
+        $stmt->bind_param("isssddssss", $user_id, $service, $method, $tx_ref, $amount, $amount, $type, $status, $description, $date);
+        $ok = $stmt->execute();
+        $stmt->close();
+
+        return $ok;
+    }
+
     public static function getUserPayments($user_id, $getResult = false)
     {
         $conn = Database::getConnection();
 
-        $account = TradeAccountService::getUserCurrentAccount($user_id);
-        $balance = $account['balance'] ?? 0.0;
-        $accountid = $account['id_hash'];
+        $balance = WalletService::getBalance((int)$user_id);
 
-        // payments
-        $sql = "SELECT tx_ref, method, coin, amount, type, status, date FROM payments WHERE user_id = ? AND account = ? ORDER BY date DESC";
+        // Return central wallet + user historical payments ordered newest first
+        $sql = "SELECT id, tx_ref, account, method, coin, network, amount, type, status, description, date FROM payments WHERE user_id = ? ORDER BY date DESC, id DESC";
         $stmt = $conn->prepare($sql);
         if (!$stmt) {
             Response::error('Failed to get payments', 500);
         }
 
-        $stmt->bind_param("ss", $user_id, $accountid);
+        $stmt->bind_param("i", $user_id);
         $stmt->execute();
         $result = $stmt->get_result();
 
@@ -39,6 +67,7 @@ class PaymentService
 
         $response = [
             'balance' => (float)$balance,
+            'wallet_balance' => (float)$balance,
             'payments' => $payments
         ];
 
@@ -87,13 +116,13 @@ class PaymentService
         $conn = Database::getConnection();
         $stmt = $conn->prepare("
             SELECT 
-                p.id AS payment_id, p.tx_ref, p.method, p.amount, p.status, p.date,
+                p.id AS payment_id, p.tx_ref, p.account, p.method, p.amount, p.type, p.status, p.description, p.date,
                 u.id AS user_id, u.fname, u.lname, u.email
             FROM 
                 payments p
             INNER JOIN 
                 users u ON p.user_id = u.id
-        WHERE p.method != 'bot_trade' AND p.method != 'order'");
+        WHERE p.method != 'bot_trade' AND p.method != 'order' ORDER BY p.date DESC, p.id DESC");
         $stmt->execute();
         $result = $stmt->get_result();
         $payments = [];
@@ -120,7 +149,7 @@ class PaymentService
         $conn = Database::getConnection();
         $stmt = $conn->prepare("
             SELECT 
-                p.id AS payment_id, p.tx_ref, p.method, p.coin, p.address, p.bank_name, p.account_number, p.upi_id, p.ifsc_code, p.branch, p.amount, p.status, p.proof, p.date,
+                p.id AS payment_id, p.tx_ref, p.account, p.method, p.coin, p.network, p.address, p.bank_name, p.account_number, p.upi_id, p.ifsc_code, p.branch, p.amount, p.type, p.status, p.description, p.proof, p.date,
                 u.id AS user_id, u.fname, u.lname, u.email
             FROM 
                 payments p
@@ -147,13 +176,13 @@ class PaymentService
         $conn = Database::getConnection();
         $stmt = $conn->prepare("
             SELECT 
-                p.id AS payment_id, p.tx_ref, p.method, p.amount, p.coin, p.bank_name, p.account_number, p.upi_id, p.proof, p.date,
+                p.id AS payment_id, p.tx_ref, p.method, p.amount, p.coin, p.network, p.bank_name, p.account_number, p.upi_id, p.proof, p.date,
                 u.id AS user_id, u.fname, u.lname, u.email
             FROM 
                 payments p
             INNER JOIN 
                 users u ON p.user_id = u.id
-            WHERE (p.method = 'crypto' OR p.method = 'bank' OR p.method = 'upi') AND p.status = 'pending' AND p.type = 'credit'
+            WHERE (p.method = 'crypto' OR p.method = 'bank' OR p.method = 'upi' OR p.method = 'paymento') AND p.status = 'pending' AND p.type = 'credit'
         ");
         $stmt->execute();
         $result = $stmt->get_result();
@@ -164,7 +193,7 @@ class PaymentService
         }
 
         // Total pending deposits count
-        $stmtTotal = $conn->query("SELECT COUNT(*) AS pending_deposits_count FROM payments WHERE (method = 'crypto' OR method = 'bank' OR method = 'upi') AND status = 'pending' AND type = 'credit'");
+        $stmtTotal = $conn->query("SELECT COUNT(*) AS pending_deposits_count FROM payments WHERE (method = 'crypto' OR method = 'bank' OR method = 'upi' OR method = 'paymento') AND status = 'pending' AND type = 'credit'");
         $pending_deposits_count = intval($stmtTotal->fetch_assoc()['pending_deposits_count']);
 
         Response::success([
@@ -232,7 +261,7 @@ class PaymentService
 
         $query = "
             SELECT 
-                p.id AS payment_id, p.tx_ref, p.method, p.amount, p.status, p.date,
+                p.id AS payment_id, p.tx_ref, p.account, p.method, p.amount, p.type, p.status, p.description, p.date,
                 u.id AS user_id, u.fname, u.lname, u.email
             FROM 
                 payments p
@@ -241,6 +270,7 @@ class PaymentService
             WHERE (
                 p.tx_ref LIKE ? OR
                 p.method LIKE ? OR
+                p.account LIKE ? OR
                 p.status LIKE ?
             )
             AND p.method != 'order'
@@ -252,7 +282,7 @@ class PaymentService
             return;
         }
 
-        $stmt->bind_param("sss", $likeTerm, $likeTerm, $likeTerm);
+        $stmt->bind_param("ssss", $likeTerm, $likeTerm, $likeTerm, $likeTerm);
         $stmt->execute();
 
         $result = $stmt->get_result();

@@ -95,6 +95,10 @@ class SocialLoginService
                 Response::error('Account suspended. Please contact support.', 403);
                 return;
             }
+            if ($user['status'] === 'closed') {
+                Response::error('Account closed. Please contact support.', 403);
+                return;
+            }
 
             // 4. Log activity
             ActivityService::logActivitySilent($user['id'], [
@@ -356,14 +360,7 @@ class SocialLoginService
             $role     = 'user';
             $ref_code = strtoupper(substr(bin2hex(random_bytes(4)), 0, 8));
 
-            // KYC config defaults
-            $kycConfig = KycService::fetchAllKycConfig();
-            $personal_details_isRequired        = $kycConfig['personal_details_isRequired'];
-            $trading_assessment_isRequired      = $kycConfig['trading_assessment_isRequired'];
-            $financial_assessment_isRequired    = $kycConfig['financial_assessment_isRequired'];
-            $identity_verification_isRequired   = $kycConfig['identity_verification_isRequired'];
-            $income_verification_isRequired     = $kycConfig['income_verification_isRequired'];
-            $address_verification_isRequired    = $kycConfig['address_verification_isRequired'];
+            KycService::ensureV2Schema();
 
             // Geo-IP (non-blocking — falls back to null gracefully)
             $ipData      = UserService::getIpData();
@@ -376,11 +373,8 @@ class SocialLoginService
             $stmt = $conn->prepare("
                 INSERT INTO users
                     (id, email, password, fname, lname, ip_address, reg_country, country, role,
-                     ref_code, referred_by,
-                     personal_details_isRequired, trading_assessment_isRequired,
-                     financial_assessment_isRequired, identity_verification_isRequired,
-                     income_verification_isRequired, address_verification_isRequired)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     ref_code, referred_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ");
 
             if (!$stmt) {
@@ -389,13 +383,10 @@ class SocialLoginService
             }
 
             $stmt->bind_param(
-                "sssssssssssssssss",
+                "sssssssssss",
                 $id, $email, $password, $fname, $lname,
                 $ip_address, $reg_country, $country, $role,
-                $ref_code, $referred_by,
-                $personal_details_isRequired, $trading_assessment_isRequired,
-                $financial_assessment_isRequired, $identity_verification_isRequired,
-                $income_verification_isRequired, $address_verification_isRequired
+                $ref_code, $referred_by
             );
 
             if (!$stmt->execute()) {
@@ -407,8 +398,9 @@ class SocialLoginService
 
             // Create a demo trade account and switch to it (mirrors registerUser)
             $defaultBalance = PlatformService::getSetting('demo_account_balance', 10000);
-            $account        = TradeAccountService::createAccount($newUserId, 'demo', $defaultBalance);
+            $account        = TradeAccountService::createAccount($newUserId, 'demo', $defaultBalance, 'cfds');
             TradeAccountService::switchCurrentAccount($newUserId, $account['id_hash']);
+            TradeAccountService::ensureDemoOptionsAccount((int)$newUserId);
 
             // Send welcome notification
             NotificationService::sendWelcomeNotification($newUserId);

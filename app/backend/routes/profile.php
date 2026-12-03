@@ -19,19 +19,47 @@ switch ($_SERVER['REQUEST_METHOD']) {
         break;
 
     case 'PUT':
-        if(isset($_GET['type'])) {
-            $type = $_GET['type'];
-            if($type === 'kyc') {
-                ProfileController::updateUserKycProfile($user_id);
-            } elseif($type === 'acc') {
-                ProfileController::updateUserAccountProfile($user_id);
-            } elseif($type === 'upload') {
-                ProfileController::uploadDocument($user_id);
-            } else {
+        $type = $_GET['type'] ?? '';
+        switch ($type) {
+            case 'personal_details':
+                ProfileController::updatePersonalDetails($user_id);
+                break;
+            case 'home_address':
+                ProfileController::updateHomeAddress($user_id);
+                break;
+            case 'additional_info':
+                ProfileController::updateAdditionalInfo($user_id);
+                break;
+            case 'tax_info':
+                ProfileController::updateTaxInfo($user_id);
+                break;
+            case 'financial_assessment':
+                ProfileController::updateFinancialAssessment($user_id);
+                break;
+            case 'phone':
+                ProfileController::updatePhone($user_id);
+                break;
+            case 'basic_kyc':
+                ProfileController::completeBasicKyc($user_id);
+                break;
+            default:
                 Response::error('Invalid type', 400);
-            }
-        } else {
-            Response::error('Type parameter required', 400);
+                break;
+        }
+        break;
+
+    case 'POST':
+        $type = $_GET['type'] ?? '';
+        switch ($type) {
+            case 'submit_poi':
+                ProfileController::submitPoi($user_id);
+                break;
+            case 'submit_poa':
+                ProfileController::submitPoa($user_id);
+                break;
+            default:
+                Response::error('Invalid type', 400);
+                break;
         }
         break;
 

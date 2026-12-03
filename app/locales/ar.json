@@ -1,0 +1,31 @@
+{
+  "header": {
+    "cashier": "أمين الصندوق",
+    "account_bar": {
+      "free_margin": "الهامش المتاح",
+      "equity": "حقوق الملكية",
+      "balance": "الرصيد"
+    }
+  },
+  "reports": {
+    "nav": {
+      "open_positions": "الصفقات المفتوحة",
+      "trade_table": "جدول التداولات",
+      "statement": "كشف الحساب"
+    }
+  },
+  "auth": {
+    "welcome_back": "مرحباً بعودتك",
+    "log_in": "تسجيل الدخول",
+    "sign_up": "إنشاء حساب",
+    "email": "البريد الإلكتروني",
+    "password": "كلمة المرور",
+    "enter_password": "أدخل كلمة المرور",
+    "enter_password_desc": "أدخل كلمة المرور لتسجيل الدخول",
+    "country_region": "البلد/المنطقة",
+    "forgot_password": "هل نسيت كلمة المرور؟",
+    "try_another_way": "جرب طريقة أخرى",
+    "dont_have_account": "أليس لديك حساب بعد؟",
+    "already_have_account": "هل لديك حساب بالفعل؟"
+  }
+}

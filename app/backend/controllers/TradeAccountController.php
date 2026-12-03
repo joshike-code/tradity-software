@@ -37,7 +37,25 @@ class TradeAccountController {
     }
 
     public static function resetAccountBalance($user_id) {
-        TradeAccountService::resetAccountBalance($user_id);
+        $rawInput = json_decode(file_get_contents("php://input"), true) ?? [];
+        $service = isset($rawInput['service']) ? strtolower(trim((string)$rawInput['service'])) : 'cfds';
+        TradeAccountService::resetAccountBalance($user_id, $service);
+    }
+
+    public static function switchOptionsMode($user_id) {
+        $rawInput = json_decode(file_get_contents("php://input"), true) ?? [];
+        $input = SanitizationService::sanitize($rawInput);
+
+        $rules = [
+            'type' => 'required|string',
+        ];
+        $input_errors = Validator::validate($input, $rules);
+        if (!empty($input_errors)) {
+            Response::error(['validation_errors' => $input_errors], 422);
+        }
+
+        $res = TradeAccountService::switchOptionsMode((int)$user_id, (string)$input['type']);
+        Response::success($res);
     }
 
     public static function updateAccountStatus($id) {
@@ -144,8 +162,11 @@ class TradeAccountController {
         $type = 'real';
         $user_id = $input['user_id'];
         $balance = $input['balance'] ?? '0';
+        $service = isset($input['service']) && in_array(strtolower((string)$input['service']), ['cfds', 'options'], true)
+            ? strtolower((string)$input['service'])
+            : 'cfds';
 
-        TradeAccountService::createAccount($user_id, $type, $balance);
+        TradeAccountService::createAccount($user_id, $type, $balance, $service);
         $accounts = TradeAccountService::getUserAccounts($user_id);
         Response::success($accounts);
     }

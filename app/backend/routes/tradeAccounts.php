@@ -23,6 +23,8 @@ switch ($_SERVER['REQUEST_METHOD']) {
             $action = $_GET['action'];
             if($action === 'switch') {
                 TradeAccountController::switchCurrentAccount($user_id);
+            } elseif($action === 'switch_options') {
+                TradeAccountController::switchOptionsMode($user_id);
             } elseif($action === 'reset') {
                 TradeAccountController::resetAccountBalance($user_id);
             } elseif($action === 'settings') {

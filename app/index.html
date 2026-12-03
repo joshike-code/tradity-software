@@ -1,67 +1,73 @@
 <!doctype html>
 <html lang="en" class="light">
-      <meta http-equiv="content-type" content="text/html;charset=utf-8" />
+<meta http-equiv="content-type" content="text/html;charset=utf-8" />
 
-      <head>
-            <title>Traditi - Trading Platform</title>
-            <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <meta name="description" content="Traditi - Professional broker for trading financial markets">
-            <meta name="keywords" content="broker, trading, cryptocurrency, forex, stocks, investment, Traditi">
-            <link rel="manifest" href="manifest.json?v=distv1.2.51">
+<head>
+    <title>Traditi - Trading Platform</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Traditi - Professional broker for trading financial markets">
+    <meta name="keywords" content="broker, trading, cryptocurrency, forex, stocks, investment, Traditi">
+    <link rel="manifest" href="manifest.json?v=distv2.0.0">
 
-            <link rel="apple-touch-icon" sizes="180x180" href="backend/logos/default/app_icon_180_traditi.png">
-            <link name="favicon" rel="shortcut icon" href="backend/logos/default/favicon_traditi.png">
-            <link name="main-logo" rel="logo" href="backend/logos/default/main_logo_traditi.png">
-            <link name="main-icon" rel="icon" href="backend/logos/default/main_icon_512_traditi.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="backend/logos/default/app_icon_180_traditi.png">
+    <link name="favicon" rel="shortcut icon" href="backend/logos/default/favicon_traditi.png">
+    <link name="main-logo" rel="logo" href="backend/logos/default/main_logo_traditi.png">
+    <link name="main-icon" rel="icon" href="backend/logos/default/main_icon_512_traditi.png">
 
-            <!-- PWA Meta Tags -->
-            <meta name="theme-color" content="#FFFFFF">
-            <meta name="apple-mobile-web-app-capable" content="yes">
-            <meta name="apple-mobile-web-app-status-bar-style" content="default">
-            <meta name="apple-mobile-web-app-title" content="Traditi">
-            <meta name="dist-version" content="distv1.2.51">
-            <meta name="theme-color-name" content="seaBlue">
+    <!-- PWA Meta Tags -->
+    <meta name="theme-color" content="#FFFFFF">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="Traditi">
+    <meta name="dist-version" content="distv2.0.0">
+    <meta name="theme-color-name" content="seaBlue">
 
-            <link dashboard-view-style="true" href="static/css/core.main.c93ad11dbdb15865237d.main.css" rel="stylesheet">
-            <link global-view-style="true" href="static/css/distv1.2.51/loader.css" rel="stylesheet">
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,100..900;1,14..32,100..900&display=swap"
+        rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Mono:ital,wght@0,300..700;1,300..700&display=swap"
+        rel="stylesheet">
+    <link global-view-style="true" href="static/css/distv2.0.0/loader.css" rel="stylesheet">
 
-        <script>
-            window.dataLayer = window.dataLayer || [];
-            function gtag(){dataLayer.push(arguments);}
-            gtag('js', new Date());
-          
-            gtag('config', '*****');
-        </script>
-      </head>
+    <script>
+        window.dataLayer = window.dataLayer || [];
+        function gtag() { dataLayer.push(arguments); }
+        gtag('js', new Date());
 
-      <body class="oauth">
-            <div id="over"></div>
-            <div id="load">
-                <div class="initial-loader initial-loader__loading">
-                    <div class="initial-loader__barspinner barspinner barspinner-light">
-                        <div class="initial-loader__barspinner--rect barspinner__rect barspinner__rect--1 rect1"></div>
-                        <div class="initial-loader__barspinner--rect barspinner__rect barspinner__rect--2 rect2"></div>
-                        <div class="initial-loader__barspinner--rect barspinner__rect barspinner__rect--3 rect3"></div>
-                        <div class="initial-loader__barspinner--rect barspinner__rect barspinner__rect--4 rect4"></div>
-                        <div class="initial-loader__barspinner--rect barspinner__rect barspinner__rect--5 rect5"></div>
-                    </div>
-                </div>
+        gtag('config', '*****');
+    </script>
+</head>
+
+<body class="oauth body theme theme--light">
+    <div id="over"></div>
+    <div id="load">
+        <div class="initial-loader initial-loader__loading">
+            <div class="initial-loader__barspinner barspinner barspinner-light">
+                <div class="initial-loader__barspinner--rect barspinner__rect barspinner__rect--1 rect1"></div>
+                <div class="initial-loader__barspinner--rect barspinner__rect barspinner__rect--2 rect2"></div>
+                <div class="initial-loader__barspinner--rect barspinner__rect barspinner__rect--3 rect3"></div>
+                <div class="initial-loader__barspinner--rect barspinner__rect barspinner__rect--4 rect4"></div>
+                <div class="initial-loader__barspinner--rect barspinner__rect barspinner__rect--5 rect5"></div>
             </div>
-        <div id="load2"></div>
-        <div id="root"></div>
-        <div id="quill"></div>
-        <div id="overlay"></div>
-        <div id="modal_root" class="modal-root" style="overflow: unset"></div>
-        <span id="mobile-select-menu"></span>
-        <div id="react-joyride-step-0" style="z-index: 200"></div>
-            
-            <!-- Core Libraries -->
-            <script defer src="static/jquery/jquery.js"></script>
-            <script src="static/library/i18next.min.js"></script>
-            <script src="static/library/i18nextHttpBackend.min.js"></script>
-            <script src="static/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
-            <script src="static/vendor/apexcharts/dist/apexcharts.js"></script>
+        </div>
+    </div>
+    <div id="load2"></div>
+    <div id="root" class="derivatives-trader"></div>
+    <div id="quill"></div>
+    <div id="tooltip"></div>
+    <div id="overlay"></div>
+    <div id="modal_root" class="modal-root" style="overflow: unset"></div>
+    <span id="mobile-select-menu"></span>
+    <div id="react-joyride-step-0" style="z-index: 200"></div>
 
-            <script defer src="distv1.2.51/bundle.js"></script>
-      </body>
+    <!-- Core Libraries -->
+    <script defer src="static/jquery/jquery.js"></script>
+    <script src="static/library/i18next.min.js"></script>
+    <script src="static/library/i18nextHttpBackend.min.js"></script>
+    <script src="static/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
+    <script src="static/vendor/apexcharts/dist/apexcharts.js"></script>
+
+    <script defer src="distv2.0.0/bundle.js"></script>
+</body>
+
 </html>

@@ -17,11 +17,35 @@ $role = $user->role;
 
 switch ($_SERVER['REQUEST_METHOD']) {
     case 'GET':
-        UserController::getUser($user_id, $role);
+        $action = $_GET['action'] ?? '';
+        if ($action === 'close-account-status') {
+            if ($role !== 'user') {
+                Response::error('Access denied', 403);
+            }
+            UserController::getCloseAccountStatus($user_id);
+        } else {
+            UserController::getUser($user_id, $role);
+        }
         break;
 
     case 'PUT':
         UserController::updateProfile($user_id);
+        break;
+
+    case 'POST':
+        if ($role !== 'user') {
+            Response::error('Access denied', 403);
+        }
+        $action = $_GET['action'] ?? '';
+        if ($action === 'close-account-otp') {
+            UserController::sendCloseAccountOtp($user_id);
+        } elseif ($action === 'close-account-verify-otp') {
+            UserController::verifyCloseAccountOtp($user_id);
+        } elseif ($action === 'close-account') {
+            UserController::closeUserAccount($user_id);
+        } else {
+            Response::error('Invalid action', 400);
+        }
         break;
 
     default:

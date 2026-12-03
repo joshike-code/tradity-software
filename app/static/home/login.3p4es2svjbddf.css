@@ -1,0 +1,51 @@
+@font-face {
+  font-family: inter;
+  src: url(../fonts/Inter_variable-s.p.3-6ru9ha9le20.woff2)format("woff2");
+  font-display: swap;
+  font-weight: 400 700
+}
+
+@font-face {
+  font-family: inter Fallback;
+  src: local(Arial);
+  ascent-override: 89.79%;
+  descent-override: 22.36%;
+  line-gap-override: 0.0%;
+  size-adjust: 107.89%
+}
+
+.pluBVG_className {
+  font-family: inter, inter Fallback, Roboto, Helvetica, Arial, sans-serif
+}
+
+.pluBVG_variable {
+  --font-sans: "inter", "inter Fallback", Roboto, Helvetica, Arial, sans-serif
+}
+
+
+/* Fresh CSS file */
+
+:is(.Pycdza_root [class*=quill-container], .Pycdza_root [class*=quill-type-outline]) {
+  border-radius: .75rem;
+  overflow: visible
+}
+
+.Pycdza_root [class*=quill-field] {
+  align-items: center;
+  height: 3.75rem !important;
+  padding-top: .5rem !important;
+  padding-bottom: .5rem !important;
+  padding-left: max(.875rem, calc(var(--quill-field-size-spacing-3, 12px) - var(--quill-field-size-border-width-default, 1px))) !important;
+  padding-right: max(.875rem, calc(var(--quill-field-size-spacing-3, 12px) - var(--quill-field-size-border-width-default, 1px))) !important;
+  border-radius: .75rem !important;
+  overflow: visible !important
+}
+
+.Pycdza_root [class*=quill-labelInputWrapper] {
+  justify-content: center;
+  min-height: 0
+}
+
+.Pycdza_root input {
+  border-radius: 0
+}

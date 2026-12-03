@@ -1,0 +1,525 @@
+[data-raven-path="/who-we-are"] .fci-section .card-secondary {
+  background-color: var(--color-slate-50, #ffffff)
+}
+
+@media (min-width:992px) {
+  [data-raven-path="/partners"] .fc-twoCard {
+    border-radius: 32px
+  }
+}
+
+[data-raven-path="/partners"] .tiers__card {
+  padding-bottom: 24px
+}
+
+[data-raven-path="/partners"] [data-raven-section-id="imageBanner-4"] {
+  background-color: var(--color-slate-75, #f6f7f8)
+}
+
+[data-raven-path="/partners"] .tiers__container {
+  padding-bottom: 32px
+}
+
+@media (min-width:768px) {
+  [data-raven-path="/partners"] .tiers__container {
+    padding-bottom: 64px
+  }
+}
+
+[data-raven-path="/partners"] .image-banner--chips {
+  padding-top: 0
+}
+
+[data-raven-path="/partners"] .fci-section .card-secondary {
+  background-color: var(--color-slate-50, #ffffff)
+}
+
+@media (min-width:992px) {
+  [data-raven-path="/partners"] [data-raven-section-id="featureCards-6"] .fc-grid--4 {
+    gap: 16px
+  }
+
+  [data-raven-path="/partners"] [data-raven-section-id="featureCards-6"] .card-primary {
+    height: auto;
+    min-height: 480px;
+    border-radius: 32px
+  }
+
+  [data-raven-path="/partners"] [data-raven-section-id="featureCards-6"] .card-primary .cp-imageSection {
+    height: 250px
+  }
+}
+
+[data-raven-path="/partners"] .stats-simple__item {
+  align-items: center
+}
+
+[data-raven-path="/partners-help-centre"] .faq-accordion__container {
+  padding-top: 0;
+  padding-bottom: 56px
+}
+
+@media (min-width:992px) {
+  [data-raven-path="/partners-help-centre"] .faq-accordion__container {
+    padding-bottom: 112px
+  }
+}
+
+[data-raven-path="/markets/derived-indices"] [data-raven-section-id="featureCards-2"] .fci-section .card-secondary:not([data-raven-card-scheme]):not(:has([data-raven-card-scheme])) {
+  background-color: var(--color-slate-75, #f6f7f8)
+}
+
+[data-raven-path="/derived-indices/volatility-indices"] .steps__image-wrapper {
+  aspect-ratio: 1200 / 1369;
+  height: auto
+}
+
+@media (max-width:991px) {
+  [data-raven-path="/derived-indices/volatility-indices"] .steps__container {
+    flex-direction: column-reverse
+  }
+}
+
+[data-raven-path="/markets/commodities/precious-metals/gold"] [data-raven-section-id="valuesCards-2"] .card-secondary,
+[data-raven-path="/markets/commodities/precious-metals/silver"] [data-raven-section-id="valuesCards-2"] .card-secondary {
+  background-color: var(--color-slate-50, #ffffff)
+}
+
+[data-raven-path="/markets/derived-indices/tactical-indices"] .raven-howto-cards .fc-container {
+  padding-top: 56px
+}
+
+@media (min-width:992px) {
+  [data-raven-path="/markets/derived-indices/tactical-indices"] .raven-howto-cards .fc-container {
+    padding-top: 112px
+  }
+}
+
+[data-raven-path="/partners"] .tiers__card {
+  text-align: left
+}
+
+[data-raven-path="/partners"] .tiers__card-title,
+[data-raven-path="/partners"] .tiers__card-description {
+  white-space: pre-line;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 24px;
+  color: var(--color-slate-1200, #181c25)
+}
+
+[data-raven-path="/partners"] .tiers__card-title::first-line,
+[data-raven-path="/partners"] .tiers__card-description::first-line {
+  font-weight: 700
+}
+
+[data-raven-path="/partners"] .fc-twoCard-description>span+span {
+  display: block;
+  margin-top: 24px
+}
+
+[data-raven-path="/partners"] .fc-twoCard-description>span+span>br {
+  display: none
+}
+
+@media (max-width:767px) {
+  [data-raven-path="/partners"] .fc-twoCard {
+    min-height: 0 !important
+  }
+}
+
+@media (max-width:479px) {
+  [data-raven-path="/partners"] .fc-twoCard {
+    min-height: 456px !important
+  }
+}
+
+[data-raven-path="/contact-us"] .fc-header,
+[data-raven-path="/eu/contact-us"] .fc-header {
+  display: none
+}
+
+[data-raven-path="/terms-and-conditions"] .raven-tab-card-groups .fci-section .card-secondary:not([data-raven-card-scheme]):not(:has([data-raven-card-scheme])),
+[data-raven-path="/terms-and-conditions"] .raven-tab-card-groups .fci-section .card-secondary,
+[data-raven-path="/eu/terms-and-conditions"] .raven-tab-card-groups .fci-section .card-secondary:not([data-raven-card-scheme]):not(:has([data-raven-card-scheme])),
+[data-raven-path="/eu/terms-and-conditions"] .raven-tab-card-groups .fci-section .card-secondary {
+  background-color: var(--color-slate-75, #f6f7f8)
+}
+
+[data-raven-path="/"] .testimonial__tp-badge-img,
+[data-raven-path="/eu"] .testimonial__tp-badge-img,
+[data-raven-path="/why-choose-us"] .testimonial__tp-badge-img,
+[data-raven-path="/eu/why-choose-us"] .testimonial__tp-badge-img {
+  content: url("https://media.ffycdn.net/eu/deriv/d/0e8c6ac0c57a42298297a05dd9866b59");
+  height: 28px;
+  width: auto
+}
+
+@media (min-width:768px) {
+
+  [data-raven-path="/"] .testimonial__tp-badge-img,
+  [data-raven-path="/eu"] .testimonial__tp-badge-img,
+  [data-raven-path="/why-choose-us"] .testimonial__tp-badge-img,
+  [data-raven-path="/eu/why-choose-us"] .testimonial__tp-badge-img {
+    height: 32px
+  }
+}
+
+@media (max-width:767px) {
+
+  [data-raven-path="/markets/cryptocurrencies"] .hero--showcase .hero__product-image,
+  [data-raven-path="/eu/markets/cryptocurrencies"] .hero--showcase .hero__product-image {
+    overflow: hidden !important;
+    line-height: 0 !important;
+    font-size: 0 !important
+  }
+
+  [data-raven-path="/markets/cryptocurrencies"] .hero--showcase .hero__product-image img,
+  [data-raven-path="/markets/cryptocurrencies"] .hero--showcase .hero__product-image>*,
+  [data-raven-path="/eu/markets/cryptocurrencies"] .hero--showcase .hero__product-image img,
+  [data-raven-path="/eu/markets/cryptocurrencies"] .hero--showcase .hero__product-image>* {
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
+    object-fit: contain !important;
+    object-position: top center !important;
+    margin-bottom: -36px !important
+  }
+}
+
+html[dir="rtl"],
+html[dir="rtl"] body {
+  overflow-x: clip
+}
+
+html[dir="rtl"] .testimonial__tp-carousel,
+html[dir="rtl"] .fa__scroller {
+  scrollbar-width: none;
+  overscroll-behavior-x: contain
+}
+
+html[dir="rtl"] .testimonial__tp-carousel::-webkit-scrollbar,
+html[dir="rtl"] .fa__scroller::-webkit-scrollbar {
+  display: none
+}
+
+html[dir="rtl"] .fa__scroller {
+  direction: ltr
+}
+
+html[dir="rtl"] .fa__item {
+  direction: rtl
+}
+
+html[dir="rtl"] .fa__leaf--left,
+html[dir="rtl"] .fa__leaf--right {
+  transform: scaleX(-1)
+}
+
+html[dir="rtl"] .tbl__pagination-wrap,
+html[dir="rtl"] .pagination {
+  direction: ltr
+}
+
+html[dir="rtl"] .pagination .navIcon svg {
+  transform: none
+}
+
+html[dir="rtl"] .dnt--webflow-v2 .dnt__headline[style*="rgb(51"],
+html[dir="rtl"] .dnt--webflow-v2 .dnt__description[style*="rgb(51"] {
+  color: #000 !important
+}
+
+@media (min-width:768px) {
+
+  html[dir="rtl"] [data-raven-path="/trading-platforms/crypto-exchange"] .fcc-header,
+  html[dir="rtl"] [data-raven-path="/eu/trading-platforms/crypto-exchange"] .fcc-header {
+    margin-left: auto !important;
+    margin-right: 0 !important
+  }
+}
+
+[data-raven-path="/regulatory"] .raven-eis-followon__inner,
+[data-raven-path="/eu/regulatory"] .raven-eis-followon__inner {
+  padding-bottom: var(--raven-pad-bottom, 3.5rem) !important
+}
+
+[data-raven-path="/fraud-prevention"] .raven-fraud-grey-cards .fci-section .card-secondary,
+[data-raven-path="/eu/fraud-prevention"] .raven-fraud-grey-cards .fci-section .card-secondary,
+[data-raven-path="/fraud-prevention"] [data-raven-section-id="featureCards-1"] .fci-section .card-secondary,
+[data-raven-path="/eu/fraud-prevention"] [data-raven-section-id="featureCards-1"] .fci-section .card-secondary,
+[data-raven-path="/fraud-prevention"] [data-raven-section-id="featureCards-2"] .fci-section .card-secondary,
+[data-raven-path="/eu/fraud-prevention"] [data-raven-section-id="featureCards-2"] .fci-section .card-secondary {
+  background-color: var(--color-slate-75, #f6f7f8) !important
+}
+
+[data-raven-path="/fraud-prevention"] .raven-fraud-stay-safe .rsb__link svg,
+[data-raven-path="/eu/fraud-prevention"] .raven-fraud-stay-safe .rsb__link svg {
+  display: inline-block
+}
+
+[data-raven-path="/fraud-prevention"] .raven-fraud-stay-safe .rsb__link::before,
+[data-raven-path="/eu/fraud-prevention"] .raven-fraud-stay-safe .rsb__link::before {
+  content: none;
+  display: none
+}
+
+.hero__description,
+.header__description {
+  max-width: 50rem
+}
+
+.footer__nav--columns {
+  justify-content: space-evenly
+}
+
+.footer__column {
+  max-width: 13.5rem
+}
+
+.footer__column .footer__nav-title,
+.footer__column .footer__nav-link {
+  white-space: normal;
+  overflow-wrap: break-word;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden
+}
+
+.footer__column .footer__nav-link:has(> svg) {
+  display: inline-flex;
+  overflow: visible;
+  -webkit-line-clamp: unset
+}
+
+@media (min-width:992px) {
+  .raven-hero-with-crumbs .hero.hero--showcase {
+    position: relative;
+    overflow: hidden;
+    height: auto;
+    min-height: 100vh
+  }
+
+  .raven-hero-with-crumbs .hero--showcase .hero__inner {
+    position: static;
+    height: auto;
+    min-height: calc(100vh - 16px);
+    padding-bottom: 0
+  }
+
+  .raven-hero-with-crumbs .hero--showcase .hero__content {
+    height: auto;
+    min-height: 0;
+    justify-content: flex-start;
+    padding-bottom: calc(max(50vh, 17.5rem) - 1.5vh + 8px) !important
+  }
+
+  .raven-hero-with-crumbs .hero--showcase .hero__product-image {
+    position: absolute;
+    left: 50%;
+    bottom: -1.5vh;
+    transform: translateX(-50%);
+    margin: 0;
+    flex: 0 0 auto;
+    width: auto;
+    max-width: none;
+    height: 50vh;
+    max-height: none;
+    min-height: 17.5rem;
+    aspect-ratio: 1 / 1;
+    overflow: clip
+  }
+
+  .raven-hero-with-crumbs .hero--showcase .hero__product-image img,
+  .raven-hero-with-crumbs .hero--showcase .hero__product-image>* {
+    width: 100%;
+    height: 100%;
+    display: block;
+    object-fit: contain;
+    object-position: center bottom
+  }
+}
+
+@media (max-width:991px) {
+
+  [data-raven-path="/"] .hero.hero--split,
+  [data-raven-path="/eu"] .hero.hero--split {
+    height: 100vh;
+    height: 100svh
+  }
+
+  [data-raven-path="/"] .hero--split .hero__inner,
+  [data-raven-path="/eu"] .hero--split .hero__inner {
+    height: 100vh;
+    height: 100svh
+  }
+
+  [data-raven-path="/"] .hero--split .hero__image-slot,
+  [data-raven-path="/eu"] .hero--split .hero__image-slot {
+    top: 10vh;
+    top: 10svh;
+    height: 80vh;
+    height: 80svh
+  }
+}
+
+@media (max-width:991px) {
+
+  [data-raven-path="/"] .dnt--webflow-v2 .dnt__sticky--webflow-v2,
+  [data-raven-path="/eu"] .dnt--webflow-v2 .dnt__sticky--webflow-v2 {
+    height: 100vh;
+    min-height: 100vh
+  }
+}
+
+@supports (-webkit-touch-callout:none) {
+  @media (max-width:991px) {
+
+    [data-raven-path="/"] .dnt--webflow-v2 .dnt__v2-bg-day,
+    [data-raven-path="/eu"] .dnt--webflow-v2 .dnt__v2-bg-day {
+      max-height: 100vh
+    }
+  }
+}
+
+@supports (-webkit-touch-callout:none) {
+  @media (max-width:991px) {
+
+    [data-raven-path="/"] .hero.hero--split,
+    [data-raven-path="/eu"] .hero.hero--split,
+    [data-raven-path="/"] .hero--split .hero__inner,
+    [data-raven-path="/eu"] .hero--split .hero__inner {
+      height: 100svh !important
+    }
+
+    [data-raven-path="/"] .hero--split .hero__image-slot,
+    [data-raven-path="/eu"] .hero--split .hero__image-slot {
+      top: 10svh !important;
+      height: 80svh !important
+    }
+
+    [data-raven-path="/"] .dnt--webflow-v2 .dnt__v2-bg-day,
+    [data-raven-path="/eu"] .dnt--webflow-v2 .dnt__v2-bg-day {
+      position: sticky;
+      top: 0;
+      max-height: 100vh;
+      background-attachment: scroll;
+      background-size: auto 100vh;
+      background-position: 50% 0
+    }
+
+    [data-raven-path="/"] .dnt--webflow-v2 .dnt__v2-bg-night,
+    [data-raven-path="/eu"] .dnt--webflow-v2 .dnt__v2-bg-night {
+      background-attachment: scroll;
+      background-size: auto 100vh;
+      background-position: 50% 0
+    }
+  }
+}
+
+[data-raven-path="/partners-commission-deriv-exchange"] .cc-section {
+  background-color: var(--color-slate-50, #fff);
+  --cc-card-light-bg: var(--color-slate-75, #f6f7f8);
+  --cc-card-dark-bg: var(--color-slate-75, #f6f7f8);
+  --cc-card-dark-fg: var(--text-primary)
+}
+
+[data-raven-path="/partners-commission-deriv-exchange"] .cc-header:not(:has(.cc-description)):has(.cc-title:empty) {
+  display: none
+}
+
+[data-raven-path="/trading-platforms/deriv-mt5"] .fc-section .card-primary:has(.cp-imageSection),
+[data-raven-path="/eu/trading-platforms/deriv-mt5"] .fc-section .card-primary:has(.cp-imageSection) {
+  height: auto;
+  min-height: 29.5rem;
+  display: flex;
+  flex-direction: column
+}
+
+[data-raven-path="/trading-platforms/deriv-mt5"] .fc-section .card-primary:has(.cp-imageSection) .cp-content,
+[data-raven-path="/eu/trading-platforms/deriv-mt5"] .fc-section .card-primary:has(.cp-imageSection) .cp-content {
+  flex: 1 1 auto
+}
+
+[data-raven-path="/trading-platforms/deriv-mt5"] .fc-section .card-primary:has(.cp-imageSection) .cp-imageSection,
+[data-raven-path="/eu/trading-platforms/deriv-mt5"] .fc-section .card-primary:has(.cp-imageSection) .cp-imageSection {
+  flex: 0 0 auto;
+  margin-top: auto
+}
+
+.raven-calc-hub-cards .card-primary,
+.raven-calc-hub-cards .card-secondary {
+  background-color: var(--color-slate-75, #f6f7f8)
+}
+
+.raven-howto-cards .fc-twoCard-platformsHeading {
+  display: none !important
+}
+
+@media (max-width:767px) {
+
+  [data-raven-path^="/trading-calculators"] .tcalc-actions,
+  [data-raven-path^="/eu/trading-calculators"] .tcalc-actions {
+    display: inline-block !important;
+    width: 100% !important;
+    font-size: 0 !important;
+    box-sizing: border-box
+  }
+
+  [data-raven-path^="/trading-calculators"] .tcalc-actions>.button,
+  [data-raven-path^="/trading-calculators"] .tcalc-actions>.button.fullWidth,
+  [data-raven-path^="/trading-calculators"] .tcalc-actions>button,
+  [data-raven-path^="/eu/trading-calculators"] .tcalc-actions>.button,
+  [data-raven-path^="/eu/trading-calculators"] .tcalc-actions>.button.fullWidth,
+  [data-raven-path^="/eu/trading-calculators"] .tcalc-actions>button {
+    display: inline-block !important;
+    vertical-align: top;
+    box-sizing: border-box;
+    width: 100% !important;
+    max-width: none !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    flex: none !important;
+    font-size: 1rem !important
+  }
+
+  [data-raven-path^="/trading-calculators"] .tcalc-actions>.button+.button,
+  [data-raven-path^="/trading-calculators"] .tcalc-actions>button+button,
+  [data-raven-path^="/eu/trading-calculators"] .tcalc-actions>.button+.button,
+  [data-raven-path^="/eu/trading-calculators"] .tcalc-actions>button+button {
+    margin-top: 0.75rem !important;
+    margin-inline-start: 0 !important
+  }
+}
+
+
+/* Prevent double bounce-up when #root.fade-in handles the page transition */
+#root .studio-reveal {
+  animation: none !important;
+}
+
+/* Smooth slide-up animation for page transitions */
+#root.fade-in {
+  animation: fadeInApp 0.9s cubic-bezier(0.25, 0.8, 0.25, 1) both;
+  will-change: opacity, transform;
+}
+
+@keyframes fadeInApp {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #root.fade-in {
+    animation: none;
+  }
+}

@@ -23,7 +23,9 @@ require_once __DIR__ . '/../services/AlteredCandleCacheService.php';
 require_once __DIR__ . '/../services/PriceFormatterService.php';
 require_once __DIR__ . '/../services/PendingTradeMonitorService.php';
 require_once __DIR__ . '/../services/PlatformService.php';
+require_once __DIR__ . '/../services/ChatService.php';
 require_once __DIR__ . '/FinnhubWebSocketClient.php';
+require_once __DIR__ . '/options/OptionsWsHandler.php';
 
 // Disable exit() in Response class for WebSocket server context
 Response::disableExit();
@@ -42,6 +44,10 @@ class TradingWebSocketServer implements MessageComponentInterface {
     protected $formingCandles; // Track forming candles with high/low updates
     protected $currentMarketStatus; // Current market status: 'open', 'closed', or 'unknown'
     protected $currentMarketData; // Full market data for forex and stocks
+    protected $optionsHandler; // Real-time Options Trade engine handler
+    protected $crmSubscribers = [];
+    protected $lastDbActivityUpdates = [];
+    protected $chatRateLimits = [];
     
     public function __construct() {
         $this->clients = new \SplObjectStorage;
@@ -56,6 +62,8 @@ class TradingWebSocketServer implements MessageComponentInterface {
         $this->formingCandles = []; // Initialize forming candles tracker
         $this->currentMarketStatus = 'unknown'; // Will be determined after Finnhub connects
         $this->currentMarketData = null; // Will be set when market status is first broadcast
+        $this->crmSubscribers = []; // Initialize CRM active subscribers list
+        $this->lastDbActivityUpdates = []; // Initialize throttled DB update tracker
         
         // Load cached prices from file to prevent stale data on restart
         $this->loadCachedPrices();
@@ -80,6 +88,22 @@ class TradingWebSocketServer implements MessageComponentInterface {
         
         // Initialize market status immediately (don't wait for Finnhub)
         $this->initializeMarketStatus();
+
+        // Initialize Options Trade real-time handler
+        $this->optionsHandler = new OptionsWsHandler($this->clients, function () {
+            return $this->authenticatedClients;
+        });
+        Logger::info("Options Trade real-time handler initialized");
+    }
+
+    public function getOptionsHandler(): OptionsWsHandler {
+        return $this->optionsHandler;
+    }
+
+    public function attachOptionsTimers($loop): void {
+        if ($this->optionsHandler) {
+            $this->optionsHandler->attachTimers($loop);
+        }
     }
     
     /**
@@ -171,6 +195,9 @@ class TradingWebSocketServer implements MessageComponentInterface {
     public function onOpen(ConnectionInterface $conn) {
         $this->clients->attach($conn);
         $conn->userId = null;
+        if ($this->optionsHandler) {
+            $this->optionsHandler->onOpen($conn);
+        }
         Logger::info("New connection: {$conn->resourceId}");
     }
     
@@ -185,6 +212,11 @@ class TradingWebSocketServer implements MessageComponentInterface {
             
             // Log all message types
             Logger::info("[MSG] Client {$from->resourceId} sent type: {$data['type']}");
+
+            if ($this->optionsHandler && $this->optionsHandler->handlesMessageType((string)$data['type'])) {
+                $this->optionsHandler->handleMessage($from, $data);
+                return;
+            }
             
             switch ($data['type']) {
                 case 'auth':
@@ -212,6 +244,48 @@ class TradingWebSocketServer implements MessageComponentInterface {
                     $this->handleUnsubscribeChart($from, $data);
                     break;
                     
+                case 'crm_subscribe':
+                    $this->handleCrmSubscribe($from, $data);
+                    break;
+                    
+                case 'crm_unsubscribe':
+                    $this->handleCrmUnsubscribe($from);
+                    break;
+                    
+                case 'user_activity':
+                    $this->handleUserActivity($from, $data);
+                    break;
+                    
+                case 'user_chat_message':
+                    $this->handleUserChatMessage($from, $data);
+                    break;
+                    
+                case 'admin_chat_message':
+                    $this->handleAdminChatMessage($from, $data);
+                    break;
+                    
+                case 'end_chat_session':
+                    $this->handleEndChatSession($from, $data);
+                    break;
+
+                case 'chat_typing':
+                    $this->handleChatTyping($from, $data);
+                    break;
+
+                case 'chat_mark_read':
+                    $this->handleChatMarkRead($from, $data);
+                    break;
+
+                case 'call_initiate':
+                case 'call_accept':
+                case 'call_reject':
+                case 'call_offer':
+                case 'call_answer':
+                case 'call_ice_candidate':
+                case 'call_end':
+                    $this->handleCallSignal($from, $data);
+                    break;
+                    
                 case 'subscribe_account':
                     // Admin: subscribe to any account's data
                     $this->handleAdminSubscribeAccount($from, $data);
@@ -236,6 +310,10 @@ class TradingWebSocketServer implements MessageComponentInterface {
                     $this->handleGetAccount($from);
                     break;
                     
+                case 'user_status':
+                    $this->handleUserStatus($from, $data);
+                    break;
+                    
                 case 'ping':
                     $from->send(json_encode(['type' => 'pong']));
                     break;
@@ -243,7 +321,7 @@ class TradingWebSocketServer implements MessageComponentInterface {
                 default:
                     $from->send(json_encode(['error' => 'Unknown message type']));
             }
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             error_log("WebSocket message error: " . $e->getMessage());
             $from->send(json_encode(['error' => 'Server error']));
         }
@@ -251,6 +329,10 @@ class TradingWebSocketServer implements MessageComponentInterface {
     
     public function onClose(ConnectionInterface $conn) {
         $this->clients->detach($conn);
+
+        if ($this->optionsHandler) {
+            $this->optionsHandler->onClose($conn);
+        }
         
         // Clean up chart subscriptions
         if (isset($this->chartSubscriptions[$conn->resourceId])) {
@@ -270,6 +352,16 @@ class TradingWebSocketServer implements MessageComponentInterface {
             Logger::info("Cleaned up admin trade subscriptions for client {$conn->resourceId}");
         }
         
+        // Clean up CRM active subscriptions
+        if (isset($this->crmSubscribers[$conn->resourceId])) {
+            unset($this->crmSubscribers[$conn->resourceId]);
+            Logger::info("Cleaned up CRM subscriptions for client {$conn->resourceId}");
+        }
+
+        if (isset($this->chatRateLimits[$conn->resourceId])) {
+            unset($this->chatRateLimits[$conn->resourceId]);
+        }
+        
         if ($conn->userId) {
             // Remove from authenticated clients
             if (isset($this->authenticatedClients[$conn->userId])) {
@@ -280,6 +372,9 @@ class TradingWebSocketServer implements MessageComponentInterface {
                 
                 if (empty($this->authenticatedClients[$conn->userId])) {
                     unset($this->authenticatedClients[$conn->userId]);
+                    if (!isset($conn->userRole) || $conn->userRole === 'user') {
+                        $this->broadcastUserStatus($conn->userId, 'offline');
+                    }
                 }
             }
         }
@@ -306,9 +401,9 @@ class TradingWebSocketServer implements MessageComponentInterface {
                 $userId = $decoded->user_id;
                 $conn->userId = $userId;
                 
-                // Get user role from database
-                $dbConn = Database::getConnection();
-                $stmt = $dbConn->prepare("SELECT role FROM users WHERE id = ?");
+                // Get user role and email from database
+                $dbConn = Database::ensureConnection();
+                $stmt = $dbConn->prepare("SELECT role, email FROM users WHERE id = ?");
                 $stmt->bind_param("i", $userId);
                 $stmt->execute();
                 $result = $stmt->get_result();
@@ -316,8 +411,10 @@ class TradingWebSocketServer implements MessageComponentInterface {
                 if ($result->num_rows > 0) {
                     $user = $result->fetch_assoc();
                     $conn->userRole = $user['role'];
+                    $conn->userEmail = $user['email'];
                 } else {
                     $conn->userRole = 'user'; // Default to user if not found
+                    $conn->userEmail = 'Unknown';
                 }
                 
                 // Add to authenticated clients
@@ -337,14 +434,17 @@ class TradingWebSocketServer implements MessageComponentInterface {
                 // Send current market status to newly authenticated client
                 $this->sendCurrentMarketStatus($conn);
                 
-                // Only send initial account data to regular users (not admins/superadmins)
+                // Only initialize user status / options state for regular users (CFD accounts send updates upon subscribe_trades/get_account)
                 if ($conn->userRole === 'user') {
-                    $this->sendAccountUpdate($userId);
+                    $this->broadcastUserStatus($userId, 'online');
+                    if ($this->optionsHandler) {
+                        $this->optionsHandler->onAuthenticated($conn);
+                    }
                 }
             } else {
                 $conn->send(json_encode(['type' => 'auth_error', 'message' => 'Invalid token']));
             }
-        } catch (Exception $e) {
+        } catch (\Throwable $e) {
             $conn->send(json_encode(['type' => 'auth_error', 'message' => 'Authentication failed']));
         }
     }
@@ -434,7 +534,7 @@ class TradingWebSocketServer implements MessageComponentInterface {
         ]));
         
         // Send initial trades data
-        $this->sendAccountUpdate($conn->userId);
+        $this->sendAccountUpdate($conn->userId, null, true);
     }
     
     private function handleGetAccount(ConnectionInterface $conn) {
@@ -443,7 +543,7 @@ class TradingWebSocketServer implements MessageComponentInterface {
             return;
         }
         
-        $this->sendAccountUpdate($conn->userId);
+        $this->sendAccountUpdate($conn->userId, null, true);
     }
     
     private function handleSubscribeChart(ConnectionInterface $conn, $data) {
@@ -501,6 +601,548 @@ class TradingWebSocketServer implements MessageComponentInterface {
             Logger::info("Client {$conn->resourceId} unsubscribed from {$pair} chart");
         }
     }
+    
+    private function handleCrmSubscribe(ConnectionInterface $conn, $data) {
+        if (!$this->isAdminConnection($conn)) {
+            $conn->send(json_encode(['type' => 'error', 'message' => 'Admin authorization required for CRM stream']));
+            return;
+        }
+
+        $filter = isset($data['userId']) ? $data['userId'] : 'all';
+        $this->crmSubscribers[$conn->resourceId] = $filter;
+        
+        $onlineUsersSnapshot = [];
+        foreach ($this->authenticatedClients as $userId => $userConns) {
+            if (!empty($userConns)) {
+                foreach ($userConns as $uConn) {
+                    if (isset($uConn->userRole) && $uConn->userRole === 'user') {
+                        $onlineUsersSnapshot[] = [
+                            'user_id' => $userId,
+                            'online_status' => 'online'
+                        ];
+                        break;
+                    }
+                }
+            }
+        }
+
+        $conn->send(json_encode([
+            'type' => 'crm_subscribed',
+            'filter' => $filter,
+            'online_users' => $onlineUsersSnapshot
+        ]));
+        
+        Logger::info("[CRM] Admin {$conn->resourceId} subscribed to CRM activity feed (Filter: {$filter}, Online users: " . count($onlineUsersSnapshot) . ")");
+    }
+    
+    private function handleCrmUnsubscribe(ConnectionInterface $conn) {
+        if (isset($this->crmSubscribers[$conn->resourceId])) {
+            unset($this->crmSubscribers[$conn->resourceId]);
+        }
+        
+        $conn->send(json_encode([
+            'type' => 'crm_unsubscribed'
+        ]));
+        
+        Logger::info("[CRM] Admin {$conn->resourceId} unsubscribed from CRM activity feed");
+    }
+    
+    private function updateDbUserActivityThrottled($userId, $status = 'online') {
+        if (!$userId) return;
+        
+        $now = time();
+        $lastUpdate = $this->lastDbActivityUpdates[$userId] ?? 0;
+        
+        // Throttle DB updates to at most once per 60 seconds per user, or immediately when offline
+        if (($now - $lastUpdate) >= 60 || $status === 'offline') {
+            $this->lastDbActivityUpdates[$userId] = $now;
+            
+            try {
+                $dbConn = Database::ensureConnection();
+                $currentTime = gmdate('Y-m-d H:i:s');
+                
+                $stmt = $dbConn->prepare("
+                    UPDATE accounts 
+                    SET online_status = ?, last_heartbeat = ?, last_activity = ? 
+                    WHERE user_id = ? AND id_hash = (SELECT current_account FROM users WHERE id = ?)
+                ");
+                if ($stmt) {
+                    $stmt->bind_param("sssss", $status, $currentTime, $currentTime, $userId, $userId);
+                    $stmt->execute();
+                }
+            } catch (Exception $e) {
+                Logger::error("Online activity DB sync error for user {$userId}: " . $e->getMessage());
+            }
+        }
+    }
+
+    private function broadcastUserStatus($userId, $status) {
+        if (!$userId) return;
+        
+        // Throttled DB write for last_activity & online_status
+        $this->updateDbUserActivityThrottled($userId, $status);
+        
+        $statusMsg = json_encode([
+            'type' => 'crm_user_status',
+            'user_id' => $userId,
+            'online_status' => $status,
+            'timestamp' => time()
+        ]);
+        
+        foreach ($this->crmSubscribers as $resourceId => $filter) {
+            foreach ($this->clients as $adminConn) {
+                if ($adminConn->resourceId === $resourceId) {
+                    if ($filter === 'all' || (string)$filter === (string)$userId) {
+                        $adminConn->send($statusMsg);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    
+    private function handleUserStatus(ConnectionInterface $conn, $data) {
+        if (!$conn->userId || (isset($conn->userRole) && ($conn->userRole === 'admin' || $conn->userRole === 'superadmin'))) {
+            return;
+        }
+        $status = isset($data['status']) && in_array($data['status'], ['online', 'away', 'offline']) ? $data['status'] : 'online';
+        $this->broadcastUserStatus($conn->userId, $status);
+    }
+    
+    private function handleUserActivity(ConnectionInterface $conn, $data) {
+        // Only track activity from regular user connections
+        if (!$conn->userId || (isset($conn->userRole) && ($conn->userRole === 'admin' || $conn->userRole === 'superadmin'))) {
+            return;
+        }
+        
+        $conn->latestPage = $data['page'] ?? 'Unknown Page';
+        $conn->latestAction = $data['action'] ?? 'Unknown Action';
+        $conn->latestDetails = $data['details'] ?? [];
+        
+        $activityMsg = json_encode([
+            'type' => 'crm_activity_update',
+            'user_id' => $conn->userId,
+            'email' => $conn->userEmail ?? 'Unknown User',
+            'page' => $conn->latestPage,
+            'action' => $conn->latestAction,
+            'details' => $conn->latestDetails,
+            'timestamp' => time()
+        ]);
+        
+        // Broadcast user online status update alongside activity
+        $this->broadcastUserStatus($conn->userId, 'online');
+        
+        // Broadcast to all crmSubscribers matching filter
+        foreach ($this->crmSubscribers as $resourceId => $filter) {
+            foreach ($this->clients as $adminConn) {
+                if ($adminConn->resourceId === $resourceId) {
+                    if ($filter === 'all' || (string)$filter === (string)$conn->userId) {
+                        $adminConn->send($activityMsg);
+                    }
+                    break;
+                }
+            }
+        }
+        
+        // Trigger AI Commentary update
+        $this->triggerAiChatCommentary($conn->userId);
+    }
+
+    private function isAdminConnection(ConnectionInterface $conn): bool {
+        return !empty($conn->userId) && in_array($conn->userRole ?? '', ['admin', 'superadmin'], true);
+    }
+
+    private function checkChatRateLimit(ConnectionInterface $conn, int $maxPerWindow = 10, int $windowSec = 5): bool {
+        $rid = $conn->resourceId;
+        $now = microtime(true);
+        if (!isset($this->chatRateLimits[$rid])) {
+            $this->chatRateLimits[$rid] = [];
+        }
+        $this->chatRateLimits[$rid] = array_values(array_filter(
+            $this->chatRateLimits[$rid],
+            function ($ts) use ($now, $windowSec) {
+                return ($now - $ts) < $windowSec;
+            }
+        ));
+        if (count($this->chatRateLimits[$rid]) >= $maxPerWindow) {
+            return false;
+        }
+        $this->chatRateLimits[$rid][] = $now;
+        return true;
+    }
+
+    private function sendToAllAdmins(string $jsonPayload): void {
+        foreach ($this->clients as $client) {
+            if ($this->isAdminConnection($client)) {
+                $client->send($jsonPayload);
+            }
+        }
+    }
+
+    private function sendToSubscribedAdmins(int $userId, string $jsonPayload): void {
+        foreach ($this->crmSubscribers as $resourceId => $filter) {
+            if ($filter === 'all' || (int)$filter === $userId) {
+                foreach ($this->clients as $client) {
+                    if ($client->resourceId === $resourceId) {
+                        $client->send($jsonPayload);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    private function sendToUserConnections(int $userId, string $jsonPayload): void {
+        if (isset($this->authenticatedClients[$userId])) {
+            foreach ($this->authenticatedClients[$userId] as $userConn) {
+                $userConn->send($jsonPayload);
+            }
+        }
+    }
+
+    private function handleUserChatMessage(ConnectionInterface $conn, $data) {
+        if (!$conn->userId) {
+            $conn->send(json_encode(['error' => 'Not authenticated']));
+            return;
+        }
+        if (!$this->checkChatRateLimit($conn)) {
+            $conn->send(json_encode(['type' => 'error', 'message' => 'You are sending messages too quickly. Please wait a moment.']));
+            return;
+        }
+
+        $personaId = isset($data['personaId']) ? (int)$data['personaId'] : 0;
+        $sessionId = isset($data['sessionId']) ? (int)$data['sessionId'] : 0;
+        $message = isset($data['message']) ? trim((string)$data['message']) : '';
+        $clientTempId = isset($data['clientTempId']) ? substr((string)$data['clientTempId'], 0, 64) : null;
+
+        if ($message === '' || mb_strlen($message) > 4000) {
+            $conn->send(json_encode(['error' => 'Message must be between 1 and 4000 characters']));
+            return;
+        }
+
+        try {
+            $dbConn = Database::ensureConnection();
+            $session = $sessionId > 0 ? ChatService::getSessionById($sessionId) : null;
+            if (!$session || (int)$session['user_id'] !== (int)$conn->userId || !empty($session['admin_ended']) || !empty($session['user_closed'])) {
+                $session = ChatService::getOrCreateUserSession((int)$conn->userId);
+            }
+            $sessionId = (int)$session['id'];
+            $personaId = ($session['handler_type'] ?? 'bot') === 'human' && (int)$session['persona_id'] > 0
+                ? (int)$session['persona_id']
+                : ($personaId > 0 ? ChatService::resolveActivePersonaId((int)$conn->userId, $personaId) : 0);
+
+            $persona = $personaId > 0
+                ? (ChatService::getPersonaById($personaId) ?? ['id' => $personaId, 'name' => 'Support Agent', 'role' => 'Customer Representative', 'avatar' => null])
+                : ['id' => 0, 'name' => 'Andy', 'role' => 'AI Support Assistant', 'avatar' => 'static/images/suzi-avatar-nc.svg'];
+
+            $saved = ChatService::sendMessage((int)$conn->userId, $personaId, 'user', $message, $sessionId, null);
+            $msgId = (int)$saved['id'];
+            $timestamp = $saved['created_at'];
+            $isoTimestamp = $saved['created_at_iso'];
+
+            $marked = ChatService::markMessagesRead((int)$conn->userId, $personaId, 'user', $sessionId);
+            if ($marked > 0) {
+                $readPayload = json_encode([
+                    'type'       => 'crm_chat_read',
+                    'session_id' => $sessionId,
+                    'user_id'    => (int)$conn->userId,
+                    'persona_id' => $personaId,
+                    'reader'     => 'user',
+                    'read_at'    => $isoTimestamp,
+                ]);
+                $this->sendToSubscribedAdmins((int)$conn->userId, $readPayload);
+            }
+
+            $ackMsg = json_encode([
+                'type'           => 'user_chat_ack',
+                'id'             => $msgId,
+                'session_id'     => $sessionId,
+                'personaId'      => $personaId,
+                'persona_id'     => $personaId,
+                'clientTempId'   => $clientTempId,
+                'message'        => $message,
+                'created_at'     => $timestamp,
+                'created_at_iso' => $isoTimestamp,
+                'persona_name'   => $persona['name'],
+                'persona_role'   => $persona['role'],
+                'persona_avatar' => $persona['avatar'] ?? null,
+            ]);
+            $this->sendToUserConnections((int)$conn->userId, $ackMsg);
+
+            $adminMsg = json_encode([
+                'type'           => 'crm_chat_update',
+                'id'             => $msgId,
+                'session_id'     => $sessionId,
+                'user_id'        => (int)$conn->userId,
+                'user_email'     => $conn->userEmail ?? null,
+                'persona_id'     => $personaId,
+                'persona_name'   => $persona['name'],
+                'persona_role'   => $persona['role'],
+                'persona_avatar' => $persona['avatar'] ?? null,
+                'sender'         => 'user',
+                'message'        => $message,
+                'created_at'     => $timestamp,
+                'created_at_iso' => $isoTimestamp,
+            ]);
+            $this->sendToAllAdmins($adminMsg);
+
+            if ($personaId > 0) {
+                $this->triggerAiChatCommentary($conn->userId, $personaId);
+            }
+        } catch (Exception $e) {
+            Logger::error("Failed to process user chat message: " . $e->getMessage());
+        }
+    }
+
+    private function handleAdminChatMessage(ConnectionInterface $conn, $data) {
+        if (!$this->isAdminConnection($conn)) {
+            $conn->send(json_encode(['type' => 'error', 'message' => 'Admin authorization required']));
+            return;
+        }
+        if (!$this->checkChatRateLimit($conn, 20, 5)) {
+            $conn->send(json_encode(['type' => 'error', 'message' => 'Sending messages too quickly']));
+            return;
+        }
+
+        $userId = isset($data['userId']) ? (int)$data['userId'] : 0;
+        $sessionId = isset($data['sessionId']) ? (int)$data['sessionId'] : 0;
+        $personaId = isset($data['personaId']) ? (int)$data['personaId'] : 0;
+        $message = isset($data['message']) ? trim((string)$data['message']) : '';
+        $metadata = isset($data['metadata']) && is_array($data['metadata']) ? $data['metadata'] : null;
+        $clientTempId = isset($data['clientTempId']) ? substr((string)$data['clientTempId'], 0, 64) : null;
+
+        if (($userId <= 0 && $sessionId <= 0) || $personaId <= 0 || ($message === '' && empty($metadata['attachment'])) || mb_strlen($message) > 4000) {
+            $conn->send(json_encode(['error' => 'Invalid parameters for admin chat message']));
+            return;
+        }
+
+        try {
+            $dbConn = Database::ensureConnection();
+            $join = ChatService::adminJoinSession($sessionId, $userId, $personaId, (int)$conn->userId);
+            $session = $join['session'];
+            $resolvedSessionId = (int)$session['id'];
+            $resolvedUserId = !empty($session['user_id']) ? (int)$session['user_id'] : $userId;
+            $personaId = (int)$join['persona_id'];
+            $persona = ChatService::getPersonaById($personaId) ?? [
+                'id'     => $personaId,
+                'name'   => 'Support Agent',
+                'role'   => 'Customer Representative',
+                'avatar' => null,
+            ];
+            $personaName = $persona['name'];
+            $personaRole = $persona['role'];
+            $personaAvatar = $persona['avatar'] ?? null;
+
+            $saved = ChatService::sendMessage($resolvedUserId, $personaId, 'admin', $message, $resolvedSessionId, $metadata);
+            $msgId = (int)$saved['id'];
+            $timestamp = $saved['created_at'];
+            $isoTimestamp = $saved['created_at_iso'];
+
+            if ($resolvedUserId > 0) {
+                $fullHistory = ChatService::getSessionMessages($resolvedSessionId, 120);
+                $userMsg = json_encode([
+                    'type'              => 'user_chat_update',
+                    'id'                => $msgId,
+                    'session_id'        => $resolvedSessionId,
+                    'priority_takeover' => true,
+                    'previous_handler'  => $join['previous_handler'],
+                    'was_user_closed'   => $join['was_user_closed'],
+                    'persona_id'        => $personaId,
+                    'sender'            => 'admin',
+                    'message'           => $saved['message'],
+                    'metadata'          => $saved['metadata'],
+                    'created_at'        => $timestamp,
+                    'created_at_iso'    => $isoTimestamp,
+                    'persona_name'      => $personaName,
+                    'persona_role'      => $personaRole,
+                    'persona_avatar'    => $personaAvatar,
+                    'history'           => $fullHistory,
+                ]);
+                $this->sendToUserConnections($resolvedUserId, $userMsg);
+            }
+
+            $adminMsg = json_encode([
+                'type'             => 'crm_chat_update',
+                'id'               => $msgId,
+                'session_id'       => $resolvedSessionId,
+                'user_id'          => $resolvedUserId,
+                'persona_id'       => $personaId,
+                'sender'           => 'admin',
+                'message'          => $saved['message'],
+                'metadata'         => $saved['metadata'],
+                'handler_type'     => 'human',
+                'user_closed'      => 0,
+                'clientTempId'     => $clientTempId,
+                'created_at'       => $timestamp,
+                'created_at_iso'   => $isoTimestamp,
+                'persona_name'     => $personaName,
+                'persona_role'     => $personaRole,
+                'persona_avatar'   => $personaAvatar,
+            ]);
+            $this->sendToSubscribedAdmins($resolvedUserId, $adminMsg);
+        } catch (Exception $e) {
+            Logger::error("Failed to process admin chat message: " . $e->getMessage());
+        }
+    }
+
+    private function handleEndChatSession(ConnectionInterface $conn, $data) {
+        if (!$this->isAdminConnection($conn)) {
+            $conn->send(json_encode(['type' => 'error', 'message' => 'Admin authorization required']));
+            return;
+        }
+
+        $userId = isset($data['userId']) ? (int)$data['userId'] : 0;
+        $sessionId = isset($data['sessionId']) ? (int)$data['sessionId'] : 0;
+        $personaId = isset($data['personaId']) ? (int)$data['personaId'] : 0;
+
+        if ($userId <= 0 && $sessionId <= 0) {
+            return;
+        }
+
+        try {
+            $dbConn = Database::ensureConnection();
+            $ended = ChatService::adminEndSession($sessionId, $userId, $personaId);
+            $resolvedSessionId = (int)$ended['session_id'];
+            $resolvedUserId = (int)$ended['user_id'];
+            $resolvedPersonaId = (int)$ended['persona_id'];
+            $personaName = $ended['persona_name'];
+
+            $endIso = date('c');
+            if ($resolvedUserId > 0) {
+                $endedUserMsg = json_encode([
+                    'type'             => 'user_chat_ended',
+                    'session_id'       => $resolvedSessionId,
+                    'persona_id'       => $resolvedPersonaId,
+                    'persona_name'     => $personaName,
+                    'reset_to_initial' => true,
+                    'timestamp'        => date('Y-m-d H:i:s'),
+                    'timestamp_iso'    => $endIso,
+                ]);
+                $this->sendToUserConnections($resolvedUserId, $endedUserMsg);
+            }
+
+            $endedAdminMsg = json_encode([
+                'type'          => 'crm_chat_ended',
+                'session_id'    => $resolvedSessionId,
+                'user_id'       => $resolvedUserId,
+                'persona_id'    => $resolvedPersonaId,
+                'timestamp'     => date('Y-m-d H:i:s'),
+                'timestamp_iso' => $endIso,
+            ]);
+            $this->sendToSubscribedAdmins($resolvedUserId, $endedAdminMsg);
+        } catch (Exception $e) {
+            Logger::error("Failed to end chat session: " . $e->getMessage());
+        }
+    }
+
+    private function handleChatTyping(ConnectionInterface $conn, $data) {
+        if (!$conn->userId) return;
+
+        $personaId = isset($data['personaId']) ? (int)$data['personaId'] : 0;
+        $isTyping = !empty($data['isTyping']);
+
+        if ($this->isAdminConnection($conn)) {
+            $userId = isset($data['userId']) ? (int)$data['userId'] : 0;
+            if ($userId <= 0 || $personaId <= 0) return;
+            $persona = ChatService::getPersonaById($personaId);
+            $payload = json_encode([
+                'type'           => 'user_chat_typing',
+                'persona_id'     => $personaId,
+                'persona_name'   => $persona['name'] ?? 'Support Agent',
+                'persona_role'   => $persona['role'] ?? 'Customer Representative',
+                'persona_avatar' => $persona['avatar'] ?? null,
+                'is_typing'      => $isTyping,
+            ]);
+            $this->sendToUserConnections($userId, $payload);
+        } else {
+            $payload = json_encode([
+                'type'       => 'crm_chat_typing',
+                'user_id'    => (int)$conn->userId,
+                'persona_id' => $personaId,
+                'is_typing'  => $isTyping,
+            ]);
+            $this->sendToSubscribedAdmins((int)$conn->userId, $payload);
+        }
+    }
+
+    private function handleChatMarkRead(ConnectionInterface $conn, $data) {
+        if (!$conn->userId) return;
+
+        $personaId = isset($data['personaId']) ? (int)$data['personaId'] : 0;
+        $nowIso = date('c');
+
+        try {
+            if ($this->isAdminConnection($conn)) {
+                $userId = isset($data['userId']) ? (int)$data['userId'] : 0;
+                if ($userId <= 0) return;
+                $updated = ChatService::markMessagesRead($userId, $personaId, 'admin');
+                if ($updated > 0) {
+                    $this->sendToUserConnections($userId, json_encode([
+                        'type'       => 'user_chat_read',
+                        'persona_id' => $personaId,
+                        'reader'     => 'admin',
+                        'read_at'    => $nowIso,
+                    ]));
+                    $this->sendToSubscribedAdmins($userId, json_encode([
+                        'type'       => 'crm_chat_read',
+                        'user_id'    => $userId,
+                        'persona_id' => $personaId,
+                        'reader'     => 'admin',
+                        'read_at'    => $nowIso,
+                    ]));
+                }
+            } else {
+                $userId = (int)$conn->userId;
+                $updated = ChatService::markMessagesRead($userId, $personaId, 'user');
+                if ($updated > 0) {
+                    $this->sendToUserConnections($userId, json_encode([
+                        'type'       => 'user_chat_read',
+                        'persona_id' => $personaId,
+                        'reader'     => 'user',
+                        'read_at'    => $nowIso,
+                    ]));
+                    $this->sendToSubscribedAdmins($userId, json_encode([
+                        'type'       => 'crm_chat_read',
+                        'user_id'    => $userId,
+                        'persona_id' => $personaId,
+                        'reader'     => 'user',
+                        'read_at'    => $nowIso,
+                    ]));
+                }
+            }
+        } catch (Exception $e) {
+            Logger::error("handleChatMarkRead error: " . $e->getMessage());
+        }
+    }
+
+    private function handleCallSignal(ConnectionInterface $conn, $data) {
+        if (!$conn->userId) {
+            return;
+        }
+        $type = $data['type'] ?? '';
+        if (empty($type)) {
+            return;
+        }
+
+        $isAdminSender = $this->isAdminConnection($conn);
+
+        if ($isAdminSender) {
+            $userId = isset($data['userId']) ? (int)$data['userId'] : 0;
+            if ($userId <= 0) return;
+            $this->sendToUserConnections($userId, json_encode($data));
+        } else {
+            // Non-admin user may only signal on their own user ID
+            $userId = (int)$conn->userId;
+            $data['userId'] = $userId;
+            $this->sendToSubscribedAdmins($userId, json_encode($data));
+        }
+    }
+
+    private function triggerAiChatCommentary($userId, $personaId = null) {
+        // AI commentary offloaded to frontend HTTP requests to prevent socket thread blocks on cPanel
+        return;
+    }
+
     
     private function checkAdminPermission(ConnectionInterface $conn, $requiredPermissions) {
         if (!$conn->userId) {
@@ -851,50 +1493,61 @@ class TradingWebSocketServer implements MessageComponentInterface {
         }
     }
     
-    private function sendAccountUpdate($userId, $filterPairs = null) {
+    private function sendAccountUpdate($userId, $filterPairs = null, bool $forceAll = false) {
         if (!isset($this->authenticatedClients[$userId])) {
             return;
         }
-        
+
+        $eligibleConns = [];
         foreach ($this->authenticatedClients[$userId] as $conn) {
-            // Only send account updates to regular users (not admins/superadmins)
             if (!isset($conn->userRole) || $conn->userRole !== 'user') {
                 continue;
             }
-            
-            // Calculate account balances with current prices
-            $balances = ProfitCalculationService::calculateCurrentAccountBalances($userId, $this->currentPrices);
-            
-            if ($balances) {
-                $message = [
-                    'type' => 'account_update',
-                    'balance' => $balances['balance'],
-                    'equity' => $balances['equity'],
-                    'freeMargin' => $balances['freeMargin'],
-                    'totalMargin' => $balances['totalMargin'],
-                    'profit_loss' => $balances['profit_loss'],
-                    'formattedProfit_loss' => $balances['formattedProfit_loss']
-                ];
-                
-                // Only include trades if user is subscribed to trades
-                if (isset($conn->tradesSubscribed) && $conn->tradesSubscribed === true) {
-                    // Use connection-specific trade pair filter if available
-                    $tradePairFilter = $filterPairs ?? $conn->subscribedTradePairs ?? null;
-                    
-                    // Get individual trade profits with optional filtering
-                    // calculateTradeProfit will automatically apply altered prices
-                    $tradeProfits = ProfitCalculationService::getOpenTradesProfits(
-                        $userId, 
-                        $this->currentPrices, 
-                        $tradePairFilter
-                    );
-                    
-                    $message['openTrades'] = $tradeProfits;
-                    $message['tradeFilter'] = $tradePairFilter === null ? 'all' : $tradePairFilter;
-                }
-                
-                $conn->send(json_encode($message));
+            $isCfdSubscribed = (!empty($conn->tradesSubscribed)) || (!empty($conn->subscribedPairs));
+            if ($forceAll || $isCfdSubscribed) {
+                $eligibleConns[] = $conn;
             }
+        }
+
+        if (empty($eligibleConns)) {
+            return;
+        }
+
+        // Calculate account balances once for all CFD-subscribed connections of this user
+        $balances = ProfitCalculationService::calculateCurrentAccountBalances($userId, $this->currentPrices);
+        if (!$balances) {
+            return;
+        }
+
+        foreach ($eligibleConns as $conn) {
+            $message = [
+                'type' => 'account_update',
+                'balance' => $balances['balance'],
+                'equity' => $balances['equity'],
+                'freeMargin' => $balances['freeMargin'],
+                'totalMargin' => $balances['totalMargin'],
+                'profit_loss' => $balances['profit_loss'],
+                'formattedProfit_loss' => $balances['formattedProfit_loss']
+            ];
+            
+            // Only include trades if user is subscribed to trades
+            if (isset($conn->tradesSubscribed) && $conn->tradesSubscribed === true) {
+                // Use connection-specific trade pair filter if available
+                $tradePairFilter = $filterPairs ?? $conn->subscribedTradePairs ?? null;
+                
+                // Get individual trade profits with optional filtering
+                // calculateTradeProfit will automatically apply altered prices
+                $tradeProfits = ProfitCalculationService::getOpenTradesProfits(
+                    $userId, 
+                    $this->currentPrices, 
+                    $tradePairFilter
+                );
+                
+                $message['openTrades'] = $tradeProfits;
+                $message['tradeFilter'] = $tradePairFilter === null ? 'all' : $tradePairFilter;
+            }
+            
+            $conn->send(json_encode($message));
         }
     }
     
@@ -944,7 +1597,7 @@ class TradingWebSocketServer implements MessageComponentInterface {
                 }
                 
                 // Force account update to refresh balance and open trades
-                $this->sendAccountUpdate($userId);
+                $this->sendAccountUpdate($userId, null, true);
             } else {
                 Logger::info("[NOTIFY] User {$userId} not connected to WebSocket");
             }
@@ -999,6 +1652,160 @@ class TradingWebSocketServer implements MessageComponentInterface {
     }
     
     /**
+     * Notify user when a trade suggestion is pushed
+     * 
+     * @param array $suggestionNotification - Suggestion notification data
+     */
+    private function notifyTradeSuggestion($suggestionNotification) {
+        try {
+            $suggestion  = $suggestionNotification['suggestion'];
+            $targetType  = $suggestionNotification['target_type'];
+            $targetValue = $suggestionNotification['target_value'];
+            
+            $payload = [
+                'type' => 'trade_suggestion',
+                'suggestion' => $suggestion,
+                'timestamp' => time()
+            ];
+
+            $jsonData = json_encode($payload);
+
+            if ($targetType === 'all') {
+                Logger::info("[NOTIFY] Broadcasting trade_suggestion to all connected users");
+                foreach ($this->authenticatedClients as $userId => $connections) {
+                    foreach ($connections as $conn) {
+                        if (isset($conn->userRole) && $conn->userRole === 'user') {
+                            $conn->send($jsonData);
+                        }
+                    }
+                }
+            } elseif ($targetType === 'user' && !empty($targetValue)) {
+                $userId = intval($targetValue);
+                if (isset($this->authenticatedClients[$userId])) {
+                    Logger::info("[NOTIFY] Sending trade_suggestion to specific user {$userId}");
+                    foreach ($this->authenticatedClients[$userId] as $conn) {
+                        if (isset($conn->userRole) && $conn->userRole === 'user') {
+                            $conn->send($jsonData);
+                        }
+                    }
+                }
+            }
+        } catch (Exception $e) {
+            error_log("WebSocket::notifyTradeSuggestion - " . $e->getMessage());
+        }
+    }
+    
+    /**
+     * Fetch pending queued notifications and send them to respective users.
+     */
+    public function checkQueuedNotifications() {
+        try {
+            $queuedNotifications = WebSocketNotificationQueue::getAndClearQueue();
+            if (!empty($queuedNotifications)) {
+                echo "[QUEUE] Processing " . count($queuedNotifications) . " queued notifications\n";
+                foreach ($queuedNotifications as $notification) {
+                    $nType = (string)($notification['type'] ?? '');
+                    if ($nType === 'trade_closed') {
+                        $this->notifyTradeClosed($notification);
+                    } elseif ($nType === 'trade_suggestion') {
+                        $this->notifyTradeSuggestion($notification);
+                    } elseif ($nType === 'crm_ai_commentary') {
+                        $this->notifyCrmAiCommentary($notification);
+                    } elseif ($nType === 'crm_chat_message') {
+                        $this->notifyQueuedChatMessage($notification);
+                    } elseif ($nType === 'crm_escalation_alert') {
+                        $this->notifyCrmEscalationAlert($notification);
+                    } elseif ($nType === 'in_app_notification') {
+                        $this->notifyInAppNotification($notification);
+                    } elseif ($this->optionsHandler && strpos($nType, 'options_') === 0) {
+                        $this->optionsHandler->handleQueuedNotification($notification);
+                    }
+                }
+            }
+        } catch (Exception $e) {
+            error_log("WebSocket::checkQueuedNotifications error: " . $e->getMessage());
+        }
+    }
+
+    /**
+     * Broadcast an AI commentary and smart replies updates to CRM panel
+     */
+    private function notifyCrmAiCommentary($notification) {
+        try {
+            $userId = $notification['user_id'];
+            $personaId = $notification['persona_id'];
+            $commentary = $notification['commentary'];
+            $smartReplies = $notification['smart_replies'] ?? [];
+
+            $aiMsg = json_encode([
+                'type' => 'crm_ai_commentary',
+                'user_id' => $userId,
+                'persona_id' => $personaId,
+                'commentary' => $commentary,
+                'smart_replies' => $smartReplies
+            ]);
+
+            // Broadcast to admins subscribed to this user (or 'all' users)
+            foreach ($this->crmSubscribers as $resourceId => $filter) {
+                if ($filter === 'all' || (int)$filter === (int)$userId) {
+                    foreach ($this->clients as $client) {
+                        if ($client->resourceId === $resourceId) {
+                            $client->send($aiMsg);
+                            break;
+                        }
+                    }
+                }
+            }
+        } catch (Exception $e) {
+            error_log("WebSocket::notifyCrmAiCommentary error: " . $e->getMessage());
+        }
+    }
+
+    private function notifyQueuedChatMessage($notification) {
+        try {
+            $payload = $notification['payload'] ?? null;
+            if (!is_array($payload)) return;
+            $userId = (int)($payload['user_id'] ?? 0);
+            $sender = $payload['sender'] ?? 'user';
+
+            if ($userId > 0) {
+                if ($sender === 'admin' || $sender === 'bot') {
+                    $userMsg = json_encode(array_merge($payload, ['type' => 'user_chat_update']));
+                    $this->sendToUserConnections($userId, $userMsg);
+                } else {
+                    $ackMsg = json_encode(array_merge($payload, [
+                        'type'      => 'user_chat_ack',
+                        'personaId' => (int)($payload['persona_id'] ?? 0),
+                    ]));
+                    $this->sendToUserConnections($userId, $ackMsg);
+                }
+                $adminMsg = json_encode(array_merge($payload, ['type' => 'crm_chat_update']));
+                $this->sendToAllAdmins($adminMsg);
+            } else {
+                // Guest chat update -> broadcast to all connected admins for live Inbox updates
+                $adminMsg = json_encode(array_merge($payload, ['type' => 'crm_chat_update']));
+                $this->sendToAllAdmins($adminMsg);
+            }
+        } catch (Exception $e) {
+            error_log("WebSocket::notifyQueuedChatMessage error: " . $e->getMessage());
+        }
+    }
+
+    private function notifyCrmEscalationAlert($notification) {
+        try {
+            $esc = $notification['escalation'] ?? null;
+            if (!is_array($esc)) return;
+            $msg = json_encode([
+                'type'       => 'crm_escalation_alert',
+                'escalation' => $esc,
+            ]);
+            $this->sendToAllAdmins($msg);
+        } catch (Exception $e) {
+            error_log("WebSocket::notifyCrmEscalationAlert error: " . $e->getMessage());
+        }
+    }
+    
+    /**
      * Notify user when a pending order is triggered and trade is opened
      * 
      * @param array $order - Pending order data
@@ -1046,13 +1853,38 @@ class TradingWebSocketServer implements MessageComponentInterface {
                 }
                 
                 // Force account update to refresh balance and open trades
-                $this->sendAccountUpdate($userId);
+                $this->sendAccountUpdate($userId, null, true);
             } else {
                 Logger::info("[NOTIFY] User {$userId} not connected to WebSocket");
             }
             
         } catch (Exception $e) {
             error_log("WebSocket::notifyOrderTriggered - " . $e->getMessage());
+        }
+    }
+
+    /**
+     * Push newly created in-app notification to authenticated WebSocket clients for a user
+     */
+    private function notifyInAppNotification($queued) {
+        try {
+            $userId = (int)($queued['user_id'] ?? 0);
+            if ($userId <= 0 || empty($this->authenticatedClients[$userId])) {
+                return;
+            }
+
+            $payload = json_encode([
+                'type'         => 'in_app_notification',
+                'notification' => $queued['notification'] ?? null,
+                'unread_count' => $queued['unread_count'] ?? null,
+                'timestamp'    => $queued['timestamp'] ?? time(),
+            ]);
+
+            foreach ($this->authenticatedClients[$userId] as $conn) {
+                $conn->send($payload);
+            }
+        } catch (Exception $e) {
+            error_log("WebSocket::notifyInAppNotification - " . $e->getMessage());
         }
     }
     
@@ -1164,16 +1996,7 @@ class TradingWebSocketServer implements MessageComponentInterface {
         }
         
         // QUEUED NOTIFICATIONS: Process notifications from HTTP processes (admin actions, etc.)
-        // Check for queued notifications from HTTP-initiated closures
-        $queuedNotifications = WebSocketNotificationQueue::getAndClearQueue();
-        if (!empty($queuedNotifications)) {
-            echo "[QUEUE] Processing " . count($queuedNotifications) . " queued notifications\n";
-            foreach ($queuedNotifications as $notification) {
-                if ($notification['type'] === 'trade_closed') {
-                    $this->notifyTradeClosed($notification);
-                }
-            }
-        }
+        $this->checkQueuedNotifications();
         
         // Debug: Count authenticated clients
         $clientCount = 0;
@@ -1995,6 +2818,7 @@ if (php_sapi_name() === 'cli') {
     
     // Create WebSocket server
     $tradingServer = new TradingWebSocketServer();
+    $tradingServer->attachOptionsTimers($loop);
     
     // Create socket server
     $webSock = new React\Socket\Server("0.0.0.0:{$port}", $loop);
@@ -2012,12 +2836,17 @@ if (php_sapi_name() === 'cli') {
         $binanceClient->connect();
     }
     
-    // Start Finnhub WebSocket client for forex and commodity pairs
-    if (!empty($forexCommodityPairs)) {
+    // Start Finnhub WebSocket client for forex, commodities, indices & Options Finnhub markets
+    $optionsFinnhubSymbols = $tradingServer->getOptionsHandler()->getFinnhubProviderSymbols();
+    if (!empty($forexCommodityPairs) || !empty($optionsFinnhubSymbols)) {
         $keys = require __DIR__ . '/../config/keys.php';
         $finnhubApiKey = $keys['finnhub']['api_key'] ?? '';
         
         $finnhubClient = new FinnhubWebSocketClient($tradingServer, $forexCommodityPairs, $loop, $finnhubApiKey);
+        $finnhubClient->setExtraProviderSymbols($optionsFinnhubSymbols);
+        $finnhubClient->setOptionsTickCallback(function (string $finnhubSymbol, float $price, int $tsMs) use ($tradingServer) {
+            $tradingServer->getOptionsHandler()->handleFinnhubTick($finnhubSymbol, $price, $tsMs);
+        });
         $finnhubClient->connect();
     }
     
@@ -2053,12 +2882,14 @@ if (php_sapi_name() === 'cli') {
         
         // Account updates are already sent in updatePrices, 
         // but this ensures updates even if no price changes
+        $tradingServer->checkQueuedNotifications();
     });
     
-    // Clean old altered candle caches once per day (86400 seconds)
-    $loop->addPeriodicTimer(86400, function() {
+    // Clean old altered candle caches & old 1m options candles once per day (86400 seconds)
+    $loop->addPeriodicTimer(86400, function() use ($tradingServer) {
         Logger::info("\n[CACHE CLEANUP] Running daily cache cleanup...");
         $stats = AlteredCandleCacheService::cleanOldCaches(30); // Keep 30 days
+        $tradingServer->getOptionsHandler()->cleanOldCandles(14); // Keep 14 days of 1m options candles
         echo "[CACHE CLEANUP] Completed: " . json_encode($stats) . "\n";
     });
     

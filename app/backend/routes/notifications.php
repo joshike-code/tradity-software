@@ -34,8 +34,22 @@ switch ($_SERVER['REQUEST_METHOD']) {
             $action = $_GET['action'];
             if($action === 'mark_one_read') {
                 NotificationController::markAsRead($user_id);
+            } elseif($action === 'mark_one_unread') {
+                NotificationController::markAsUnread($user_id);
             } elseif($action === 'mark_all_read') {
                 NotificationController::markAllAsRead($user_id);
+            } elseif($action === 'archive') {
+                NotificationController::archiveOne($user_id);
+            } elseif($action === 'unarchive') {
+                NotificationController::unarchiveOne($user_id);
+            } elseif($action === 'archive_all') {
+                NotificationController::archiveAll($user_id);
+            } elseif($action === 'archive_read') {
+                NotificationController::archiveRead($user_id);
+            } elseif($action === 'snooze') {
+                NotificationController::snoozeOne($user_id);
+            } elseif($action === 'unsnooze') {
+                NotificationController::unsnoozeOne($user_id);
             } else {
                 Response::error('Invalid action', 400);
             }

@@ -1,0 +1,31 @@
+{
+  "header": {
+    "cashier": "Cajero",
+    "account_bar": {
+      "free_margin": "Margen libre",
+      "equity": "Patrimonio",
+      "balance": "Saldo"
+    }
+  },
+  "reports": {
+    "nav": {
+      "open_positions": "Posiciones abiertas",
+      "trade_table": "Tabla de operaciones",
+      "statement": "Extracto"
+    }
+  },
+  "auth": {
+    "welcome_back": "Bienvenido de nuevo",
+    "log_in": "Iniciar sesión",
+    "sign_up": "Registrarse",
+    "email": "Correo electrónico",
+    "password": "Contraseña",
+    "enter_password": "Introduzca la contraseña",
+    "enter_password_desc": "Introduzca su contraseña para iniciar sesión",
+    "country_region": "País/región",
+    "forgot_password": "¿Olvidó su contraseña?",
+    "try_another_way": "Probar de otra manera",
+    "dont_have_account": "¿Aún no tienes una cuenta?",
+    "already_have_account": "¿Ya tienes una cuenta?"
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "header": {
+    "cashier": "Kasse",
+    "account_bar": {
+      "free_margin": "Freie Margin",
+      "equity": "Eigenkapital",
+      "balance": "Guthaben"
+    }
+  },
+  "reports": {
+    "nav": {
+      "open_positions": "Offene Positionen",
+      "trade_table": "Handelstabelle",
+      "statement": "Kontoauszug"
+    }
+  },
+  "auth": {
+    "welcome_back": "Willkommen zurück",
+    "log_in": "Einloggen",
+    "sign_up": "Registrieren",
+    "email": "E-Mail",
+    "password": "Passwort",
+    "enter_password": "Passwort eingeben",
+    "enter_password_desc": "Geben Sie Ihr Passwort ein, um sich anzumelden",
+    "country_region": "Land/Region",
+    "forgot_password": "Passwort vergessen?",
+    "try_another_way": "Auf andere Weise versuchen",
+    "dont_have_account": "Haben Sie noch kein Konto?",
+    "already_have_account": "Haben Sie bereits ein Konto?"
+  }
+}

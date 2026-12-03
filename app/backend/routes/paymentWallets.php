@@ -16,7 +16,7 @@ $user_id = $user->user_id;
 
 switch ($_SERVER['REQUEST_METHOD']) {
     case 'GET':
-        PaymentWalletsController::getWallets();
+        PaymentWalletsController::getWallets(true);
         break;
 
     default:

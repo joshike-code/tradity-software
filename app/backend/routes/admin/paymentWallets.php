@@ -25,7 +25,7 @@ if(!$id) {
 switch ($_SERVER['REQUEST_METHOD']) {
     case 'GET':
         if($id === 'all') {
-            PaymentWalletsController::getWallets();  
+            PaymentWalletsController::getWallets(false);
         } else  {
             PaymentWalletsController::getSelectWallet($id);
         };

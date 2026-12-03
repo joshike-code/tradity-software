@@ -8,6 +8,7 @@ require_once __DIR__ . '/../core/response.php';
 require_once __DIR__ . '/../services/ReferralService.php';
 require_once __DIR__ . '/../core/jwt_utils.php';
 require_once __DIR__ . '/../services/PlatformService.php';
+require_once __DIR__ . '/../services/NotificationService.php';
 
 class SafehavenService
 {
@@ -151,7 +152,7 @@ class SafehavenService
             $update->close();
 
             // Credit user balance
-            $credit = $conn->prepare("UPDATE users SET balance = balance + ? WHERE id = ?");
+            $credit = $conn->prepare("UPDATE users SET wallet_balance = wallet_balance + ?, first_deposit = 'yes' WHERE id = ?");
             $credit->bind_param("di", $amount, $payment['user_id']);
             $credit->execute();
             $credit->close();
@@ -160,6 +161,7 @@ class SafehavenService
             ReferralService::handleReferralBonus($payment['user_id'], $amount, $tx_ref);
 
             $conn->commit();
+            NotificationService::sendDepositApprovedNotification((int)$payment['user_id'], (float)$amount, 'SafeHaven');
             Response::success("Webhook processed: user credited");
         } catch (Exception $e) {
             $conn->rollback();

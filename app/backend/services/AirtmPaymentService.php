@@ -5,8 +5,8 @@ error_reporting(E_ALL);
 
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../core/response.php';
-require_once __DIR__ . '/../services/TradeAccountService.php';
-require_once __DIR__ . '/../services/TransactionService.php';
+require_once __DIR__ . '/../core/WebhookHelper.php';
+require_once __DIR__ . '/../services/WalletService.php';
 require_once __DIR__ . '/../services/NotificationService.php';
 require_once __DIR__ . '/../services/ReferralService.php';
 
@@ -28,11 +28,8 @@ class AirtmPaymentService
             return Response::error('Invalid amount provided.', 400);
         }
 
-        $account = TradeAccountService::getUserCurrentAccount($user_id);
-        if (!$account) {
-            return Response::error('User trade account not found.', 404);
-        }
-        $account_id = $account['id_hash'];
+        $account_id = 'wallet';
+        $source = !empty($input['source']) ? trim((string)$input['source']) : 'portfolio';
 
         $tx_ref = uniqid("tx_airtm_");
         $date = gmdate('Y-m-d H:i:s');
@@ -45,9 +42,8 @@ class AirtmPaymentService
         }
 
         $baseUrl = self::getBaseUrl($keys);
-        $siteUrl = $keys['platform']['url'] ?? 'http://localhost';
-        $confirmUrl = $siteUrl . '/routes/airtmWebhook.php';
-        $redirectUrl = $siteUrl . '/payment/callback?method=airtm&ref=' . $tx_ref;
+        $confirmUrl = WebhookHelper::getBackendBaseUrl() . 'api/webhook/airtm';
+        $redirectUrl = WebhookHelper::buildFrontendCallbackUrl('airtm', $tx_ref, $source);
 
         $ch = curl_init($baseUrl . '/v1/operations');
         curl_setopt_array($ch, [
@@ -101,7 +97,8 @@ class AirtmPaymentService
             'method' => 'airtm',
             'tx_ref' => $tx_ref,
             'checkout_url' => $checkoutUrl,
-            'operation_id' => $operationId
+            'operation_id' => $operationId,
+            'embeddable' => false
         ]);
     }
 
@@ -175,12 +172,12 @@ class AirtmPaymentService
 
         self::fulfillPayment($payment, $verifiedAmount, $tx_ref);
 
-        $account = TradeAccountService::getAccountById($payment['user_id'], $payment['account']);
+        $walletBalance = WalletService::getBalance((int)$payment['user_id']);
         return Response::success([
             'message' => 'AirTM payment confirmed and balance updated',
             'status' => 'success',
             'amount' => $verifiedAmount,
-            'balance' => $account['balance'],
+            'balance' => $walletBalance,
             'tx_ref' => $tx_ref
         ]);
     }
@@ -198,26 +195,9 @@ class AirtmPaymentService
             $upStmt->execute();
             $upStmt->close();
 
-            $updateBalanceSql = "UPDATE accounts SET balance = balance + ? WHERE id_hash = ?";
-            $balanceStmt = $conn->prepare($updateBalanceSql);
-            $balanceStmt->bind_param("ds", $amount, $payment['account']);
-            $balanceStmt->execute();
-            $balanceStmt->close();
-
-            $account = TradeAccountService::getAccountById($payment['user_id'], $payment['account']);
-            NotificationService::sendDepositApprovedNotification($payment['user_id'], $amount, 'USD');
-
-            TransactionService::createTransaction(
-                $payment['user_id'],
-                $payment['account'],
-                'wallet',
-                'deposit',
-                $tx_ref,
-                "+" . $amount,
-                $account['balance']
-            );
-
-            ReferralService::handleReferralBonus($payment['user_id'], $amount, $tx_ref);
+            WalletService::credit((int)$payment['user_id'], $amount, $tx_ref, 'deposit', true);
+            NotificationService::sendDepositApprovedNotification((int)$payment['user_id'], $amount, 'USD');
+            ReferralService::handleReferralBonus((string)$payment['user_id'], $amount, $tx_ref);
 
             $conn->commit();
             return true;

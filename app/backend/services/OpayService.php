@@ -6,6 +6,7 @@ error_reporting(E_ALL);
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../core/response.php';
 require_once __DIR__ . '/../services/ReferralService.php';
+require_once __DIR__ . '/../services/NotificationService.php';
 
 class OpayService
 {
@@ -133,7 +134,7 @@ class OpayService
             $update->execute();
             $update->close();
 
-            $credit = $conn->prepare("UPDATE users SET balance = balance + ? WHERE id = ?");
+            $credit = $conn->prepare("UPDATE users SET wallet_balance = wallet_balance + ?, first_deposit = 'yes' WHERE id = ?");
             $credit->bind_param("di", $payment['amount'], $payment['user_id']);
             $credit->execute();
             $credit->close();
@@ -141,6 +142,7 @@ class OpayService
             ReferralService::handleReferralBonus($payment['user_id'], $payment['amount'], $tx_ref);
 
             $conn->commit();
+            NotificationService::sendDepositApprovedNotification((int)$payment['user_id'], (float)$payment['amount'], 'OPay');
             Response::success('Webhook processed');
         } catch (Exception $e) {
             $conn->rollback();

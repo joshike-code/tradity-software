@@ -59,14 +59,14 @@ class WithdrawController {
         $rawInput = json_decode(file_get_contents("php://input"), true);
         $input = SanitizationService::sanitize($rawInput);
         
-        // Validate Input: User submits Bank Name, Account Number, IFSC Code, Branch, and Account Name
+        // Validate Input: User submits Bank Name, Account Number, IFSC Code/SWIFT, Account Name
         $rules = [
-            'amount' => 'required|float',
-            'bank_name' => 'required|string',
-            'account_name' => 'required|string',
+            'amount'         => 'required|float',
+            'bank_name'      => 'required|string',
+            'account_name'   => 'required|string',
             'account_number' => 'required|stringOrNumeric',
-            'ifsc_code' => 'required|stringOrNumeric',
-            'branch' => 'required|string',
+            'ifsc_code'      => 'required|stringOrNumeric',
+            'branch'         => 'null|string',
         ];
         $input_errors = Validator::validate($input, $rules);
         if(!empty($input_errors)) {
@@ -106,6 +106,10 @@ class WithdrawController {
         $rawInput = json_decode(file_get_contents("php://input"), true);
         $input = SanitizationService::sanitize($rawInput);
 
+        if (empty($input['account_number']) && !empty($input['paypal_email'])) {
+            $input['account_number'] = $input['paypal_email'];
+        }
+
         $rules = [
             'amount' => 'required|float',
             'account_number' => 'required|string',
@@ -117,6 +121,46 @@ class WithdrawController {
 
         $kycStatus = KycService::checkUserKycPermission('withdrawal', $user_id);
         if(!$kycStatus['has_access']) {
+            Response::error($kycStatus['error_message'] ?? 'KYC verification required', 403);
+        }
+
+        WithdrawService::createWithdrawal($user_id, $input, $method);
+    }
+
+    public static function createGatewayWithdrawal($user_id, $method) {
+        $rawInput = json_decode(file_get_contents("php://input"), true);
+        $input = SanitizationService::sanitize($rawInput);
+
+        if ($method === 'skrill1tap') {
+            Response::error('Skrill 1-Tap does not support withdrawals.', 400);
+        }
+
+        if (empty($input['account_number']) && !empty($input['email'])) {
+            $input['account_number'] = $input['email'];
+        }
+
+        $rules = ['amount' => 'required|float'];
+        if ($method === 'pol') {
+            $rules['address'] = 'required|string';
+        } elseif ($method === 'paystack') {
+            $rules['bank_name']      = 'required|string';
+            $rules['account_name']   = 'required|string';
+            $rules['account_number'] = 'required|stringOrNumeric';
+            $rules['ifsc_code']      = 'required|stringOrNumeric';
+        } elseif ($method === 'card') {
+            $rules['account_name']   = 'required|string';
+            $rules['account_number'] = 'required|stringOrNumeric';
+        } else {
+            $rules['account_number'] = 'required|string';
+        }
+
+        $input_errors = Validator::validate($input, $rules);
+        if (!empty($input_errors)) {
+            Response::error(['validation_errors' => $input_errors], 422);
+        }
+
+        $kycStatus = KycService::checkUserKycPermission('withdrawal', $user_id);
+        if (!$kycStatus['has_access']) {
             Response::error($kycStatus['error_message'] ?? 'KYC verification required', 403);
         }
 

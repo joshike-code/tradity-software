@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../services/PermissionService.php';
 require_once __DIR__."/../core/jwt_utils.php";
 require_once __DIR__."/../core/response.php";
@@ -24,6 +25,29 @@ class AuthMiddleware {
         $user_role = $user->role;
         if (!in_array($user_role, $roles)) {
             Response::error('Access denied', 403);
+        }
+        if ($user_role === 'user' && empty($user->admin_login_as_user) && !empty($user->user_id)) {
+            try {
+                $conn = Database::getConnection();
+                $uid = (int)$user->user_id;
+                $stmt = $conn->prepare("SELECT status FROM users WHERE id = ? LIMIT 1");
+                if ($stmt) {
+                    $stmt->bind_param("i", $uid);
+                    $stmt->execute();
+                    $row = $stmt->get_result()->fetch_assoc();
+                    $stmt->close();
+                    if ($row) {
+                        if ($row['status'] === 'closed') {
+                            Response::error('User account closed', 400);
+                        }
+                        if ($row['status'] === 'suspended') {
+                            Response::error('User suspended', 400);
+                        }
+                    }
+                }
+            } catch (\Throwable $e) {
+                // fail open if DB unavailable during non-user utility checks
+            }
         }
         return $user;
     }

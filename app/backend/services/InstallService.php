@@ -42,7 +42,7 @@ class InstallService
         $envContent = "# System Configuration\nHOST_LINK=$hostlink\nENVIRONMENT=$environment\n\n# Database Configuration\nDB_HOST=$dbHost\nDB_PORT=$dbPort\nDB_NAME=$dbName\nDB_USERNAME=$dbUser\nDB_PASSWORD=$dbPass\n\n# Platform Configuration\nPLATFORM_NAME=$platformName\nMAIN_LOGO=$mainLogo\nMAIN_ICON=$mainIcon\nTHEME_NAME=$theme\nTHEME_COLOR=$themeColor\nPLATFORM_URL=$platformURl\nPLATFORM_ADDRESS=$address\nPLATFORM_WHATSAPP_NUMBER=$whatsappNumber\nPLATFORM_LICENSED_BY=$licensedBy\nPLATFORM_SUPPORT_MAIL=$supportMail\n\n# JWT Configuration\nJWT_SECRET_KEY=$jwtSecret\n\n# Degiant Configuration\nDEGIANT_PASSKEY=\n\n# Websocket and server control\nWEBSOCKET_CONTROL_KEY=$websocket_control\n\n# PHPMailer Configuration\nPHPMAILER_HOST=\nPHPMAILER_USERNAME=\nPHPMAILER_FROM=\nPHPMAILER_PASSWORD=\nPHPMAILER_AUTH=true\nPHPMAILER_SECURITY=TLS\nPHPMAILER_PORT=587\nPHPMAILER_ADMIN=\n\n";
         file_put_contents(__DIR__ . '/../.env', $envContent);
 
-        // Install in index
+        // Install in app index
         $indexPath = realpath(__DIR__ . '/../../index.html');
         if (file_exists($indexPath)) {
             $indexContent = file_get_contents($indexPath);
@@ -55,14 +55,17 @@ class InstallService
             file_put_contents($indexPath, $indexContent);
         }
 
-        // Install in landing index
+        // Install in public index
         $mainIndexPath = realpath(__DIR__ . '/../../../index.html');
         if (file_exists($mainIndexPath)) {
-            $indexContent = file_get_contents($mainIndexPath);
+            $indexContent = file_get_contents($indexPath);
             $indexContent = str_replace('Traditi', $platformName, $indexContent);
             $indexContent = str_replace('app/backend/logos/default/main_logo_traditi.png', "app/backend/$mainLogo", $indexContent);
+            $indexContent = str_replace('app/backend/logos/default/main_icon_512_traditi.png', "app/backend/$mainIcon", $indexContent);
             $indexContent = str_replace('app/backend/logos/default/favicon_traditi.png', "app/backend/$favicon", $indexContent);
-            file_put_contents($mainIndexPath, $indexContent);
+            $indexContent = str_replace('app/backend/logos/app_icon_180_traditi.png', "app/backend/ $appIcon180", $indexContent);
+            $indexContent = str_replace('seaBlue', $theme, $indexContent);
+            file_put_contents($indexPath, $indexContent);
         }
 
         // Create new config

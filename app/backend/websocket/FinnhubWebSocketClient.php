@@ -31,6 +31,8 @@ class FinnhubWebSocketClient {
     private $lastTradeTime = []; // Track last trade time per pair: [pair] => timestamp
     private $marketStatusCheckInterval = 60; // Check every 60 seconds
     private $noTradeThreshold = 300; // 5 minutes of no trades = market closed
+    private $extraProviderSymbols = [];
+    private $optionsTickCallback = null;
     
     // Map our pair format to Finnhub symbols
     private $symbolMap = [
@@ -42,15 +44,24 @@ class FinnhubWebSocketClient {
         'AUD/USD' => 'OANDA:AUD_USD',
         'USD/CAD' => 'OANDA:USD_CAD',
         'EUR/CAD' => 'OANDA:EUR_CAD',
-        'EUR/GBP' => 'OANDA:EUR_GBP',
-        'EUR/JPY' => 'OANDA:EUR_JPY',
-        'GBP/JPY' => 'OANDA:GBP_JPY',
-        'EUR/CAD' => 'OANDA:EUR_CAD',
         'EUR/CHF' => 'OANDA:EUR_CHF',
         'EUR/GBP' => 'OANDA:EUR_GBP',
         'EUR/JPY' => 'OANDA:EUR_JPY',
         'EUR/AUD' => 'OANDA:EUR_AUD',
         'AUD/JPY' => 'OANDA:AUD_JPY',
+        'GBP/JPY' => 'OANDA:GBP_JPY',
+        'GBP/CHF' => 'OANDA:GBP_CHF',
+        'USD/MXN' => 'OANDA:USD_MXN',
+        'AUD/CHF' => 'OANDA:AUD_CHF',
+        'NZD/JPY' => 'OANDA:NZD_JPY',
+        'USD/PLN' => 'OANDA:USD_PLN',
+        'GBP/CAD' => 'OANDA:GBP_CAD',
+        'AUD/NZD' => 'OANDA:AUD_NZD',
+        'EUR/NZD' => 'OANDA:EUR_NZD',
+        'GBP/NZD' => 'OANDA:GBP_NZD',
+        'AUD/CAD' => 'OANDA:AUD_CAD',
+        'NZD/USD' => 'OANDA:NZD_USD',
+        'GBP/AUD' => 'OANDA:GBP_AUD',
         
         // Commodities (use spot symbols)
         'XAU/USD' => 'OANDA:XAU_USD',  // Gold
@@ -182,30 +193,70 @@ class FinnhubWebSocketClient {
         );
     }
     
+    public function setExtraProviderSymbols(array $symbols): void {
+        $this->extraProviderSymbols = array_values(array_unique(array_filter(array_map('trim', $symbols))));
+    }
+
+    public function setOptionsTickCallback(callable $cb): void {
+        $this->optionsTickCallback = $cb;
+    }
+
     private function subscribeToPairs($conn) {
+        $subscribedFinnhub = [];
+        $maxSymbols = 48; // Stay safely under Finnhub's 50-symbol free-tier limit
+        $invalidSymbols = ['OANDA:CH20_CHF' => true];
+
+        // 1. Prioritize OANDA symbols from CFD pairs first (stocks require paid Finnhub tier)
+        $cfdOanda = [];
+        $cfdOther = [];
         foreach ($this->pairs as $pair) {
-            // Check if this pair is forex or commodity
-            if (isset($this->symbolMap[$pair])) {
-                $finnhubSymbol = $this->symbolMap[$pair];
-                
-                // Subscribe to this symbol
-                $subscribeMsg = json_encode([
-                    'type' => 'subscribe',
-                    'symbol' => $finnhubSymbol
-                ]);
-                
-                $conn->send($subscribeMsg);
-                
-                // Identify pair type for logging
-                $pairType = 'unknown';
-                if (strpos($finnhubSymbol, 'OANDA:') === 0) {
-                    $pairType = 'forex/commodity';
-                } else {
-                    $pairType = 'stock';
-                }
-                
-                Logger::info("Subscribed to Finnhub symbol: {$finnhubSymbol} ({$pairType}) -> our pair: {$pair}");
+            if (!isset($this->symbolMap[$pair])) {
+                continue;
             }
+            $finnhubSymbol = $this->symbolMap[$pair];
+            if (isset($invalidSymbols[$finnhubSymbol])) {
+                continue;
+            }
+            if (strpos($finnhubSymbol, 'OANDA:') === 0) {
+                $cfdOanda[] = [$pair, $finnhubSymbol, 'forex/commodity'];
+            } else {
+                $cfdOther[] = [$pair, $finnhubSymbol, 'stock'];
+            }
+        }
+
+        // 2. Options markets OANDA/provider symbols
+        $extraList = [];
+        foreach ($this->extraProviderSymbols as $finnhubSymbol) {
+            if ($finnhubSymbol !== '' && !isset($invalidSymbols[$finnhubSymbol])) {
+                $extraList[] = $finnhubSymbol;
+            }
+        }
+
+        foreach ($cfdOanda as [$pair, $finnhubSymbol, $pairType]) {
+            if (count($subscribedFinnhub) >= $maxSymbols) break;
+            if (isset($subscribedFinnhub[$finnhubSymbol])) continue;
+            $subscribedFinnhub[$finnhubSymbol] = true;
+            $conn->send(json_encode(['type' => 'subscribe', 'symbol' => $finnhubSymbol]));
+            Logger::info("Subscribed to Finnhub symbol: {$finnhubSymbol} ({$pairType}) -> our pair: {$pair}");
+        }
+
+        foreach ($extraList as $finnhubSymbol) {
+            if (count($subscribedFinnhub) >= $maxSymbols) {
+                Logger::info("[FINNHUB] Reached {$maxSymbols}-symbol free-tier subscription cap; skipping remaining extras.");
+                break;
+            }
+            if (isset($subscribedFinnhub[$finnhubSymbol])) continue;
+            $subscribedFinnhub[$finnhubSymbol] = true;
+            $conn->send(json_encode(['type' => 'subscribe', 'symbol' => $finnhubSymbol]));
+            Logger::info("Subscribed to Finnhub options symbol: {$finnhubSymbol}");
+        }
+
+        foreach ($cfdOther as [$pair, $finnhubSymbol, $pairType]) {
+            if (count($subscribedFinnhub) >= $maxSymbols) break;
+            if (isset($subscribedFinnhub[$finnhubSymbol])) continue;
+            $subscribedFinnhub[$finnhubSymbol] = true;
+            $conn->send(json_encode(['type' => 'subscribe', 'symbol' => $finnhubSymbol]));
+            Logger::info("Subscribed to Finnhub symbol: {$finnhubSymbol} ({$pairType}) -> our pair: {$pair}");
         }
         
         Logger::warning("[FINNHUB] Note: Stock real-time trades require a paid Finnhub subscription.");
@@ -263,12 +314,20 @@ class FinnhubWebSocketClient {
             
             $finnhubSymbol = $trade['s'];
             $price = floatval($trade['p']);
-            $timestamp = $trade['t']; // Milliseconds
+            $timestamp = intval($trade['t']); // Milliseconds
+
+            if ($this->optionsTickCallback !== null) {
+                try {
+                    ($this->optionsTickCallback)($finnhubSymbol, $price, $timestamp);
+                } catch (\Throwable $e) {
+                    Logger::error("[FINNHUB OPTIONS] Callback error: " . $e->getMessage());
+                }
+            }
             
-            // Convert Finnhub symbol back to our pair format
+            // Convert Finnhub symbol back to our pair format for CFDs (only if pair is active in CFDs)
             $ourPair = $this->getFinnhubSymbolToPair($finnhubSymbol);
             
-            if ($ourPair) {
+            if ($ourPair && in_array($ourPair, $this->pairs, true)) {
                 // Convert to our internal key format (lowercase, no slashes)
                 // EUR/USD -> eurusd, XAU/USD -> xauusd
                 $pairKey = strtolower(str_replace('/', '', $ourPair));

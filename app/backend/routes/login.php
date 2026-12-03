@@ -22,6 +22,10 @@ switch ($_SERVER['REQUEST_METHOD']) {
                 UserController::loginWithPassword();
             } elseif($action === 'demo') {
                 UserController::loginAsDemoAdmin();
+            } elseif($action === 'passkey_options') {
+                UserController::passkeyLoginOptions();
+            } elseif($action === 'passkey_verify') {
+                UserController::loginWithPasskey();
             } else {
                 Response::error('Invalid action', 400);
             }

@@ -1,12 +1,13 @@
 <?php
 
 ini_set('display_errors', 1);
-ini_set('display_startup_errors', 1);
+ini_set('display_startup_errors', 1); 
 error_reporting(E_ALL);
 
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../core/response.php';
 require_once __DIR__ . '/../core/jwt_utils.php';
+require_once __DIR__ . '/../services/UsdPaymentMethodsService.php';
 
 class PlatformService {
     private static $cache = [];
@@ -15,7 +16,7 @@ class PlatformService {
     {
         $keys = require __DIR__ . '/../config/keys.php';
 
-        $settings = self::fetchAllSettings();
+        $settings = self::fetchAllSettings(true);
 
         // my defaults
         $settings['whatsapp_number'] = $keys['platform']['whatsapp_number'];
@@ -30,7 +31,85 @@ class PlatformService {
         $paypalClientSecret = !empty($keys['paypal']['client_secret']) ? trim($keys['paypal']['client_secret']) : '';
         $settings['paypal_available'] = (!empty($paypalClientId) && !empty($paypalClientSecret));
 
-        $settings['upload_deposit_proof'] = $settings['upload_deposit_proof'] ?? 'optional';
+        $cryptoSystem = strtolower(trim((string)($settings['crypto_payment_system'] ?? 'manual')));
+        $settings['crypto_payment_system'] = in_array($cryptoSystem, ['manual', 'paymento'], true) ? $cryptoSystem : 'manual';
+
+        $conn = Database::getConnection();
+        $bankCountRes = $conn->query("SELECT COUNT(*) AS c FROM bank_accounts");
+        $hasBankAccounts = $bankCountRes ? ((int)($bankCountRes->fetch_assoc()['c'] ?? 0) > 0) : false;
+
+        $cardAvailable      = trim((string)($keys['stripe']['secret_key'] ?? '')) !== '';
+        $paystackAvailable  = trim((string)($keys['paystack']['secret_key'] ?? '')) !== '';
+        $airtmAvailable     = trim((string)($keys['airtm']['api_key'] ?? '')) !== '' && trim((string)($keys['airtm']['api_secret'] ?? '')) !== '';
+        $skrillAvailable    = trim((string)($keys['skrill']['merchant_email'] ?? '')) !== '';
+        $netellerAvailable  = trim((string)($keys['neteller']['client_id'] ?? '')) !== '' && trim((string)($keys['neteller']['client_secret'] ?? '')) !== '';
+        $jetonAvailable     = trim((string)($keys['jeton']['api_key'] ?? '')) !== '';
+        $polAvailable       = trim((string)($keys['polygon']['deposit_address'] ?? '')) !== '';
+        $icashAvailable     = trim((string)($keys['icashone']['merchant_id'] ?? '')) !== '' && trim((string)($keys['icashone']['api_key'] ?? '')) !== '';
+        $voucherryAvailable = trim((string)($keys['voucherry']['merchant_id'] ?? '')) !== '' && trim((string)($keys['voucherry']['api_key'] ?? '')) !== '';
+        $paymentoConfigured = trim((string)($keys['paymento']['api_key'] ?? '')) !== '' && trim((string)($keys['paymento']['secret_key'] ?? '')) !== '';
+
+        $settings['paymento_configured'] = $paymentoConfigured;
+        $settings['cfds_enabled'] = self::isCfdsEnabled(false) ? '1' : '0';
+        $settings['available_payment_methods'] = [
+            'card'          => $cardAvailable,
+            'paypal'        => $settings['paypal_available'],
+            'bank'          => $hasBankAccounts,
+            'bank-transfer' => $hasBankAccounts,
+            'upi'           => $settings['upi_available'],
+            'paystack'      => $paystackAvailable,
+            'airtm'         => $airtmAvailable,
+            'skrill'        => $skrillAvailable,
+            'skrill1tap'    => $skrillAvailable,
+            'neteller'      => $netellerAvailable,
+            'jeton'         => $jetonAvailable,
+            'pol'           => $polAvailable,
+            'icashone'      => $icashAvailable,
+            'voucherry'     => $voucherryAvailable,
+        ];
+        $settings['available_withdrawal_methods'] = [
+            'card'          => $cardAvailable,
+            'paypal'        => $settings['paypal_available'],
+            'bank'          => true,
+            'bank-transfer' => true,
+            'upi'           => $settings['upi_available'],
+            'paystack'      => $paystackAvailable,
+            'airtm'         => $airtmAvailable,
+            'skrill'        => $skrillAvailable,
+            'skrill1tap'    => false,
+            'neteller'      => $netellerAvailable,
+            'jeton'         => $jetonAvailable,
+            'pol'           => $polAvailable,
+            'icashone'      => $icashAvailable,
+            'voucherry'     => $voucherryAvailable,
+        ];
+
+        if (UsdPaymentMethodsService::tableExists($conn)) {
+            $usdRes = $conn->query("SELECT method_id, deposit_enabled, withdraw_enabled, supports_withdraw FROM usd_payment_methods");
+            if ($usdRes) {
+                $depMap = [];
+                $wdMap = [];
+                while ($uRow = $usdRes->fetch_assoc()) {
+                    $mId = (string)$uRow['method_id'];
+                    $depOk = (int)$uRow['deposit_enabled'] === 1;
+                    $wdOk = ((int)$uRow['supports_withdraw'] === 1) && ((int)$uRow['withdraw_enabled'] === 1);
+                    $depMap[$mId] = $depOk;
+                    $wdMap[$mId] = $wdOk;
+                    if ($mId === 'bank-transfer') {
+                        $depMap['bank'] = $depOk;
+                        $wdMap['bank'] = $wdOk;
+                    }
+                }
+                if (!empty($depMap)) {
+                    $settings['available_payment_methods'] = $depMap;
+                    $settings['available_withdrawal_methods'] = $wdMap;
+                }
+            }
+        }
+
+        $pinned = UsdPaymentMethodsService::getPinnedMethodsForPlatform($conn);
+        $settings['pinned_portfolio_methods'] = $pinned['portfolio'];
+        $settings['pinned_payment_prompt_methods'] = $pinned['prompt'];
 
         Response::success($settings);
     }
@@ -55,9 +134,9 @@ class PlatformService {
         return $value;
     }
 
-    public static function fetchAllSettings()
+    public static function fetchAllSettings($fresh = false)
     {
-        if (!empty(self::$cache)) return self::$cache;
+        if (!empty(self::$cache) && !$fresh) return self::$cache;
 
         $conn = Database::getConnection();
         $sql = "SELECT `key`, `value` FROM platform";
@@ -69,31 +148,75 @@ class PlatformService {
             $settings[$row['key']] = $row['value'];
         }
 
-        if (!isset($settings['upload_deposit_proof'])) {
-            $settings['upload_deposit_proof'] = 'optional';
+        if (!isset($settings['crypto_payment_system']) || !in_array($settings['crypto_payment_system'], ['manual', 'paymento'], true)) {
+            $settings['crypto_payment_system'] = 'manual';
+        }
+
+        // Remove deprecated AI settings moved to .env or retired
+        unset(
+            $settings['ai_temperature'],
+            $settings['ai_autonomy'],
+            $settings['ai_suggestions_enabled'],
+            $settings['ai_default_expiry']
+        );
+
+        if (!isset($settings['cfds_enabled'])) {
+            $settings['cfds_enabled'] = '0';
+        } else {
+            $rawCfds = strtolower(trim((string)$settings['cfds_enabled']));
+            $settings['cfds_enabled'] = in_array($rawCfds, ['1', 'true', 'yes', 'on'], true) ? '1' : '0';
         }
 
         self::$cache = $settings;
         return $settings;
     }
 
+    public static function isCfdsEnabled(bool $fresh = true): bool
+    {
+        $settings = self::fetchAllSettings($fresh);
+        $raw = strtolower(trim((string)($settings['cfds_enabled'] ?? '0')));
+        return in_array($raw, ['1', 'true', 'yes', 'on'], true);
+    }
+
     // DYNAMIC to allow me add in db and still update via frontend
     public static function updateSettings($settings)
     {
         $conn = Database::getConnection();
-        $stmt = $conn->prepare("UPDATE platform SET `value` = ? WHERE `key` = ?");
+        $checkStmt  = $conn->prepare("SELECT COUNT(*) AS cnt FROM platform WHERE `key` = ?");
+        $updateStmt = $conn->prepare("UPDATE platform SET `value` = ? WHERE `key` = ?");
+        $insertStmt = $conn->prepare("INSERT INTO platform (`key`, `value`) VALUES (?, ?)");
+
+        $deprecatedAiKeys = ['ai_temperature', 'ai_autonomy', 'ai_suggestions_enabled', 'ai_default_expiry'];
 
         foreach ($settings as $key => $value) {
-            $stmt->bind_param("ss", $value, $key);
-            $stmt->execute();
+            if (in_array($key, $deprecatedAiKeys, true)) {
+                continue;
+            }
+            if ($key === 'crypto_payment_system' && !in_array($value, ['manual', 'paymento'], true)) {
+                Response::error('Invalid crypto payment system. Allowed: manual, paymento.', 422);
+            }
 
-            // Update cache
-            self::$cache[$key] = $value;
+            $strVal = (string)$value;
+            $checkStmt->bind_param("s", $key);
+            $checkStmt->execute();
+            $exists = (int)($checkStmt->get_result()->fetch_assoc()['cnt'] ?? 0) > 0;
+
+            if ($exists) {
+                $updateStmt->bind_param("ss", $strVal, $key);
+                $updateStmt->execute();
+            } else {
+                $insertStmt->bind_param("ss", $key, $strVal);
+                $insertStmt->execute();
+            }
+
+            self::$cache[$key] = $strVal;
         }
 
-        $stmt->close();
+        $checkStmt->close();
+        $updateStmt->close();
+        $insertStmt->close();
 
-        $platformData = self::fetchAllSettings();
+        $platformData = self::fetchAllSettings(true);
         Response::success($platformData);
     }
 }

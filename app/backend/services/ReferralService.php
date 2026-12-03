@@ -8,6 +8,7 @@ require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../core/response.php';
 require_once __DIR__ . '/../core/jwt_utils.php';
 require_once __DIR__ . '/../services/PlatformService.php';
+require_once __DIR__ . '/../services/NotificationService.php';
 
 class ReferralService {
     public static function handleReferralBonus(string $payer_id, float $amount, string $payment_id): void
@@ -80,22 +81,29 @@ class ReferralService {
         $conn->begin_transaction();
 
         try {
-            // Add to main balance
-            $update = $conn->prepare("UPDATE users SET balance = balance + ?, ref_balance = 0 WHERE id = ?");
-            $update->bind_param("ds", $refBalance, $user_id);
-            $update->execute();
-           
-            // Log to payments table
-            $insert = $conn->prepare("INSERT INTO payments (user_id, amount, tx_ref, method, status, date) VALUES (?, ?, ?, ?, ?, ?)");
+            require_once __DIR__ . '/WalletService.php';
+
+            // Clear referral balance & credit central wallet atomically
+            $clearRef = $conn->prepare("UPDATE users SET ref_balance = 0 WHERE id = ?");
+            $clearRef->bind_param("i", $user_id);
+            $clearRef->execute();
+            $clearRef->close();
+
             $tx_ref = uniqid("tx_");
+            WalletService::credit((int)$user_id, $refBalance, $tx_ref, 'deposit', true);
+
+            // Log to payments table
+            $insert = $conn->prepare("INSERT INTO payments (user_id, account, amount, tx_ref, method, status, date) VALUES (?, 'wallet', ?, ?, ?, ?, ?)");
             $method = "referral";
             $status = "success";
             $date = gmdate('Y-m-d H:i:s');
-            $insert->bind_param("sdssss", $user_id, $refBalance, $tx_ref, $method, $status, $date);
+            $insert->bind_param("idssss", $user_id, $refBalance, $tx_ref, $method, $status, $date);
             $insert->execute();
+            $insert->close();
 
             $conn->commit();
-            Response::success(['message' => 'Referral bonus moved to main balance', 'amount' => $refBalance]);
+            NotificationService::sendReferralConvertedNotification((int)$user_id, $refBalance);
+            Response::success(['message' => 'Referral bonus moved to main wallet balance', 'amount' => $refBalance]);
 
         } catch (Exception $e) {
             $conn->rollback();

@@ -7,6 +7,7 @@ error_reporting(E_ALL);
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../core/response.php';
 require_once __DIR__ . '/../services/ReferralService.php';
+require_once __DIR__ . '/../services/NotificationService.php';
 
 class FlutterwaveService
 {
@@ -103,7 +104,7 @@ class FlutterwaveService
 
         try {
             // Update payment status
-            $updateSql = "UPDATE payments SET status = ?, date = ?, WHERE id = ?";
+            $updateSql = "UPDATE payments SET status = ?, date = ? WHERE id = ?";
             $updateStmt = $conn->prepare($updateSql);
             $updateStmt->bind_param("ssi", $status, $date, $payment['id']);
             $updateStmt->execute();
@@ -111,7 +112,7 @@ class FlutterwaveService
 
             // Update user balance
             if ($status === 'successful') {
-                $updateBalanceSql = "UPDATE users SET balance = balance + ? WHERE id = ?";
+                $updateBalanceSql = "UPDATE users SET wallet_balance = wallet_balance + ?, first_deposit = 'yes' WHERE id = ?";
                 $balanceStmt = $conn->prepare($updateBalanceSql);
                 $balanceStmt->bind_param("ds", $payment['amount'], $payment['user_id']);
                 $balanceStmt->execute();
@@ -121,6 +122,7 @@ class FlutterwaveService
             }
 
             $conn->commit();
+            NotificationService::sendDepositApprovedNotification((int)$payment['user_id'], (float)$payment['amount'], 'Flutterwave');
             Response::success("Payment verified and balance updated");
 
         } catch (Exception $e) {
@@ -171,21 +173,21 @@ class FlutterwaveService
 
         try {
             // Update payment record
-            $updatePayment = $conn->prepare("UPDATE payments SET status = ?, date = ?, WHERE id = ?");
+            $updatePayment = $conn->prepare("UPDATE payments SET status = ?, date = ? WHERE id = ?");
             $updatePayment->bind_param("ssi", $status, $date, $payment['id']);
             $updatePayment->execute();
             $updatePayment->close();
 
             // Credit user balance
-            $creditBalance = $conn->prepare("UPDATE users SET balance = balance + ? WHERE id = ?");
+            $creditBalance = $conn->prepare("UPDATE users SET wallet_balance = wallet_balance + ?, first_deposit = 'yes' WHERE id = ?");
             $creditBalance->bind_param("ds", $payment['amount'], $payment['user_id']);
             $creditBalance->execute();
             $creditBalance->close();
 
             $conn->commit();
-            Response::success("Webhook: Payment processed successfully");
-
             ReferralService::handleReferralBonus($payment['user_id'], $payment['amount'], $tx_ref);
+            NotificationService::sendDepositApprovedNotification((int)$payment['user_id'], (float)$payment['amount'], 'Flutterwave');
+            Response::success("Webhook: Payment processed successfully");
 
         } catch (Exception $e) {
             $conn->rollback();

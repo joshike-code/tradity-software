@@ -13,6 +13,7 @@ require_once __DIR__ . '/../core/response.php';
 require_once __DIR__ . '/../middleware/AuthMiddleware.php';
 require_once __DIR__ . '/../core/SanitizationService.php';
 require_once __DIR__ . '/../controllers/PaymentController.php';
+require_once __DIR__ . '/../services/UsdPaymentMethodsService.php';
 
 $user = AuthMiddleware::handle(['user']);
 $user_id = $user->user_id;
@@ -68,6 +69,9 @@ switch ($_SERVER['REQUEST_METHOD']) {
                 case 'paypal':
                     PaymentController::confirmPayPalPayment($user_id, $input);
                     break;
+                case 'paymento':
+                    PaymentController::confirmPaymentoPayment($user_id, $input);
+                    break;
                 default:
                     Response::error('Unsupported payment method for confirmation', 400);
                     break;
@@ -76,6 +80,17 @@ switch ($_SERVER['REQUEST_METHOD']) {
         }
 
         // Initiation flow
+        register_shutdown_function(function () use ($method, $input) {
+            $code = http_response_code();
+            if ($code >= 200 && $code < 300) {
+                UsdPaymentMethodsService::recordUsage(
+                    $method,
+                    $input['coin'] ?? null,
+                    $input['network'] ?? null
+                );
+            }
+        });
+
         switch ($method) {
             case 'crypto':
                 PaymentController::handleCryptoPayment($user_id, $input);
@@ -96,7 +111,11 @@ switch ($_SERVER['REQUEST_METHOD']) {
                 PaymentController::initiateSafehavenPayment($user_id, $input);
                 break;
             case 'bank':
+            case 'bank-transfer':
                 PaymentController::handleBankPayment($user_id, $input);
+                break;
+            case 'paymento':
+                PaymentController::initiatePaymentoPayment($user_id, $input);
                 break;
             case 'upi':
                 PaymentController::initiateUpiPayment($user_id, $input);

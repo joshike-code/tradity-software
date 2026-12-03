@@ -45,10 +45,10 @@ switch ($_SERVER['REQUEST_METHOD']) {
                 UserController::updateProfile($id);
             } elseif($action === 'status') {
                 UserController::updateUserStatus($id);
-            } elseif($action === 'kyc') {
-                UserController::updateKycConfig($id);
-            } elseif($action === 'kyc-status') {
-                UserController::updateKycStatus($id);
+            } elseif($action === 'verification-status') {
+                UserController::updateVerificationStatus($id);
+            } elseif($action === 'request-tax-info') {
+                UserController::updateTaxInfoRequirement($id);
             } else {
                 Response::error('Invalid action', 400);
             }

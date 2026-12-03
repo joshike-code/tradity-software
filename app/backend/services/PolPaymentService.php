@@ -20,11 +20,7 @@ class PolPaymentService
             return Response::error('Invalid amount provided.', 400);
         }
 
-        $account = TradeAccountService::getUserCurrentAccount($user_id);
-        if (!$account) {
-            return Response::error('User trade account not found.', 404);
-        }
-        $account_id = $account['id_hash'];
+        $account_id = 'wallet';
 
         $tx_ref = uniqid("tx_pol_");
         $date = gmdate('Y-m-d H:i:s');
@@ -143,12 +139,13 @@ class PolPaymentService
 
         self::fulfillPayment($payment, floatval($payment['amount']), $tx_ref, $tx_hash);
 
-        $account = TradeAccountService::getAccountById($payment['user_id'], $payment['account']);
+        require_once __DIR__ . '/WalletService.php';
+        $walletBalance = WalletService::getBalance((int)$payment['user_id']);
         return Response::success([
             'message' => 'POL payment confirmed and balance updated',
             'status' => 'success',
             'amount' => $payment['amount'],
-            'balance' => $account['balance'],
+            'balance' => $walletBalance,
             'tx_ref' => $tx_ref
         ]);
     }
@@ -162,31 +159,15 @@ class PolPaymentService
 
         $conn->begin_transaction();
         try {
+            require_once __DIR__ . '/WalletService.php';
             $upStmt = $conn->prepare("UPDATE payments SET status = ?, amount = ?, address = ?, date = ? WHERE id = ?");
             $upStmt->bind_param("sdssi", $status, $amount, $storedHash, $date, $payment['id']);
             $upStmt->execute();
             $upStmt->close();
 
-            $updateBalanceSql = "UPDATE accounts SET balance = balance + ? WHERE id_hash = ?";
-            $balanceStmt = $conn->prepare($updateBalanceSql);
-            $balanceStmt->bind_param("ds", $amount, $payment['account']);
-            $balanceStmt->execute();
-            $balanceStmt->close();
-
-            $account = TradeAccountService::getAccountById($payment['user_id'], $payment['account']);
-            NotificationService::sendDepositApprovedNotification($payment['user_id'], $amount, 'USD');
-
-            TransactionService::createTransaction(
-                $payment['user_id'],
-                $payment['account'],
-                'wallet',
-                'deposit',
-                $tx_ref,
-                "+" . $amount,
-                $account['balance']
-            );
-
-            ReferralService::handleReferralBonus($payment['user_id'], $amount, $tx_ref);
+            WalletService::credit((int)$payment['user_id'], $amount, $tx_ref, 'deposit', true);
+            NotificationService::sendDepositApprovedNotification((int)$payment['user_id'], $amount, 'USD');
+            ReferralService::handleReferralBonus((string)$payment['user_id'], $amount, $tx_ref);
 
             $conn->commit();
             return true;

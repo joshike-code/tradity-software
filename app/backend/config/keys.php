@@ -12,6 +12,7 @@ return [
     'system' => [
         'host_link' => $_ENV['HOST_LINK'] ?? getenv('HOST_LINK'),
         'environment' => $_ENV['ENVIRONMENT'] ?? getenv('ENVIRONMENT'),
+        'update_source' => trim((string)(($_ENV['UPDATE_SOURCE'] ?? getenv('UPDATE_SOURCE')) ?: '')) ?: 'updates-v2',
     ],
     'platform' => [
         'name' => $_ENV['PLATFORM_NAME'] ?? getenv('PLATFORM_NAME'),
@@ -27,7 +28,7 @@ return [
     ],
     'db' => [
         'host' => $_ENV['DB_HOST'] ?? getenv('DB_HOST'),
-        'port' => $_ENV['DB_HOST'] ?? getenv('DB_PORT'),
+        'port' => $_ENV['DB_PORT'] ?? getenv('DB_PORT'),
         'name' => $_ENV['DB_NAME'] ?? getenv('DB_NAME'),
         'username' => $_ENV['DB_USERNAME'] ?? getenv('DB_USERNAME'),
         'password' => $_ENV['DB_PASSWORD'] ?? getenv('DB_PASSWORD'),
@@ -75,6 +76,12 @@ return [
             'private_key' => $_ENV['APPLE_PRIVATE_KEY'] ?? getenv('APPLE_PRIVATE_KEY'),
         ],
     ],
+    'deepseek' => [
+        'api_key'     => $_ENV['DEEPSEEK_API_KEY'] ?? getenv('DEEPSEEK_API_KEY'),
+        'model'       => $_ENV['DEEPSEEK_MODEL'] ?? getenv('DEEPSEEK_MODEL') ?? 'deepseek-chat',
+        'max_tokens'  => (int)($_ENV['DEEPSEEK_MAX_TOKENS'] ?? getenv('DEEPSEEK_MAX_TOKENS') ?? 2048),
+        'temperature' => (float)($_ENV['DEEPSEEK_TEMPERATURE'] ?? getenv('DEEPSEEK_TEMPERATURE') ?? 0.7),
+    ],
     'paystack' => [
         'public_key' => $_ENV['PAYSTACK_PUBLIC_KEY'] ?? getenv('PAYSTACK_PUBLIC_KEY'),
         'secret_key' => $_ENV['PAYSTACK_SECRET_KEY'] ?? getenv('PAYSTACK_SECRET_KEY'),
@@ -91,10 +98,11 @@ return [
         'webhook_id'     => $_ENV['PAYPAL_WEBHOOK_ID'] ?? getenv('PAYPAL_WEBHOOK_ID'),
     ],
     'razorpay' => [
-        'key_id'         => $_ENV['RAZORPAY_KEY_ID'] ?? getenv('RAZORPAY_KEY_ID'),
-        'key_secret'     => $_ENV['RAZORPAY_KEY_SECRET'] ?? getenv('RAZORPAY_KEY_SECRET'),
-        'webhook_secret' => $_ENV['RAZORPAY_WEBHOOK_SECRET'] ?? getenv('RAZORPAY_WEBHOOK_SECRET'),
-        'merchant_upi'   => $_ENV['RAZORPAY_MERCHANT_UPI'] ?? getenv('RAZORPAY_MERCHANT_UPI'),
+        'key_id'           => $_ENV['RAZORPAY_KEY_ID'] ?? getenv('RAZORPAY_KEY_ID'),
+        'key_secret'       => $_ENV['RAZORPAY_KEY_SECRET'] ?? getenv('RAZORPAY_KEY_SECRET'),
+        'webhook_secret'   => $_ENV['RAZORPAY_WEBHOOK_SECRET'] ?? getenv('RAZORPAY_WEBHOOK_SECRET'),
+        'merchant_upi'     => $_ENV['RAZORPAY_MERCHANT_UPI'] ?? getenv('RAZORPAY_MERCHANT_UPI'),
+        'x_account_number' => $_ENV['RAZORPAYX_ACCOUNT_NUMBER'] ?? getenv('RAZORPAYX_ACCOUNT_NUMBER') ?: '',
     ],
     'airtm' => [
         'api_key'     => $_ENV['AIRTM_API_KEY'] ?? getenv('AIRTM_API_KEY'),
@@ -121,7 +129,7 @@ return [
     'polygon' => [
         'rpc_url'         => $_ENV['POLYGON_RPC_URL'] ?? getenv('POLYGON_RPC_URL') ?? 'https://polygon-rpc.com',
         'polygonscan_key' => $_ENV['POLYGONSCAN_API_KEY'] ?? getenv('POLYGONSCAN_API_KEY'),
-        'deposit_address' => $_ENV['POLYGON_DEPOSIT_ADDRESS'] ?? getenv('POLYGON_DEPOSIT_ADDRESS') ?? '0x71C8fb962B28bA10d65b1d5A25cAf08722420999',
+        'deposit_address' => $_ENV['POLYGON_DEPOSIT_ADDRESS'] ?? getenv('POLYGON_DEPOSIT_ADDRESS') ?: '',
     ],
     'icashone' => [
         'merchant_id' => $_ENV['ICASHONE_MERCHANT_ID'] ?? getenv('ICASHONE_MERCHANT_ID'),
@@ -132,5 +140,9 @@ return [
         'merchant_id' => $_ENV['VOUCHERRY_MERCHANT_ID'] ?? getenv('VOUCHERRY_MERCHANT_ID'),
         'api_key'     => $_ENV['VOUCHERRY_API_KEY'] ?? getenv('VOUCHERRY_API_KEY'),
         'secret_key'  => $_ENV['VOUCHERRY_SECRET_KEY'] ?? getenv('VOUCHERRY_SECRET_KEY'),
+    ],
+    'paymento' => [
+        'api_key'    => $_ENV['PAYMENTO_API_KEY'] ?? getenv('PAYMENTO_API_KEY') ?: '',
+        'secret_key' => $_ENV['PAYMENTO_SECRET_KEY'] ?? getenv('PAYMENTO_SECRET_KEY') ?: '',
     ]
 ];

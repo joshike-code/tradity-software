@@ -19,22 +19,25 @@ $user_id = $user->user_id;
 
 switch ($_SERVER['REQUEST_METHOD']) {
     case 'POST':
-        if(isset($_GET['method'])) {
-            $method = SanitizationService::sanitizeParam($_GET['method']);
-            if($method === 'crypto') {
-                WithdrawController::createCryptoWithdrawal($user_id, $method);
-            } elseif($method === 'bank') {
-                WithdrawController::createBankWithdrawal($user_id, $method);
-            } elseif($method === 'upi') {
-                WithdrawController::createUpiWithdrawal($user_id, $method);
-            } elseif($method === 'paypal') {
-                WithdrawController::createPayPalWithdrawal($user_id, $method);
-            } else {
-                Response::error('Invalid withdrawal method', 400);
-            };
+        $rawBody = json_decode(file_get_contents("php://input"), true);
+        $rawMethod = $_GET['method'] ?? (is_array($rawBody) ? ($rawBody['method'] ?? '') : '');
+        $method = strtolower(trim((string)SanitizationService::sanitizeParam($rawMethod)));
+
+        if ($method === '') {
+            Response::error('Withdrawal method is required', 400);
+        } elseif ($method === 'crypto') {
+            WithdrawController::createCryptoWithdrawal($user_id, $method);
+        } elseif ($method === 'bank' || $method === 'bank-transfer') {
+            WithdrawController::createBankWithdrawal($user_id, $method);
+        } elseif ($method === 'upi') {
+            WithdrawController::createUpiWithdrawal($user_id, $method);
+        } elseif ($method === 'paypal') {
+            WithdrawController::createPayPalWithdrawal($user_id, $method);
+        } elseif (in_array($method, ['card', 'airtm', 'skrill', 'neteller', 'jeton', 'pol', 'icashone', 'voucherry', 'paystack'], true)) {
+            WithdrawController::createGatewayWithdrawal($user_id, $method);
         } else {
-            Response::error('Invalid method', 405);
-        };
+            Response::error('Invalid withdrawal method', 400);
+        }
         break; 
 
     default:

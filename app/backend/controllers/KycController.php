@@ -26,14 +26,14 @@ class KycController {
             Response::error('No platform settings provided', 422);
         }
 
-        // Get allowed keys from DB
         $allowedKeys = array_keys(KycService::fetchAllKycConfig());
 
-        // Build rules only for known keys
         $rules = [];
+        $filteredInput = [];
         foreach ($allowedKeys as $key) {
-            if (isset($input[$key])) {
+            if (array_key_exists($key, $input)) {
                 $rules[$key] = 'required|boolean';
+                $filteredInput[$key] = $input[$key];
             }
         }
 
@@ -41,17 +41,12 @@ class KycController {
             Response::error('No valid config keys found to update', 422);
         }
 
-        $validator = new Validator();
-        $input_errors = $validator::validate($input, $rules);
-
+        $input_errors = Validator::validate($filteredInput, $rules);
         if (!empty($input_errors)) {
             Response::error(['validation_errors' => $input_errors], 422);
         }
 
-        KycService::updateKycConfig($input);
+        KycService::updateKycConfig($filteredInput);
     }
 }
-
-
-
 ?>

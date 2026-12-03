@@ -8,6 +8,9 @@ require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../core/response.php';
 require_once __DIR__ . '/../services/PlatformService.php';
 require_once __DIR__ . '/../services/NotificationService.php';
+require_once __DIR__ . '/../services/PlanService.php';
+require_once __DIR__ . '/../services/KycService.php';
+require_once __DIR__ . '/../services/WebSocketNotificationQueue.php';
 
 class TradeAccountService
 {
@@ -31,21 +34,89 @@ class TradeAccountService
         }
     }
 
-    public static function createAccount($user_id, $type, $balance = '0') {
+    public static function findServiceAccount(int $user_id, string $type, string $service): ?array {
+        $conn = Database::getConnection();
+        $stmt = $conn->prepare("SELECT * FROM accounts WHERE user_id = ? AND type = ? AND service = ? ORDER BY date DESC LIMIT 1");
+        if (!$stmt) {
+            return null;
+        }
+        $stmt->bind_param("iss", $user_id, $type, $service);
+        $stmt->execute();
+        $row = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        return $row ?: null;
+    }
+
+    public static function ensureDemoOptionsAccount(int $user_id): ?array {
+        $existing = self::findServiceAccount($user_id, 'demo', 'options');
+        if ($existing) {
+            $acc = $existing;
+        } else {
+            $default_balance = PlatformService::getSetting('demo_account_balance', 10000);
+            $acc = self::createAccount($user_id, 'demo', $default_balance, 'options');
+        }
+
+        if ($acc && !empty($acc['id_hash'])) {
+            $conn = Database::getConnection();
+            $uStmt = $conn->prepare("SELECT current_options_account FROM users WHERE id = ? LIMIT 1");
+            if ($uStmt) {
+                $uStmt->bind_param("i", $user_id);
+                $uStmt->execute();
+                $uRow = $uStmt->get_result()->fetch_assoc();
+                $uStmt->close();
+                if ($uRow && empty($uRow['current_options_account'])) {
+                    $upd = $conn->prepare("UPDATE users SET current_options_account = ? WHERE id = ?");
+                    if ($upd) {
+                        $hashStr = (string)$acc['id_hash'];
+                        $upd->bind_param("si", $hashStr, $user_id);
+                        $upd->execute();
+                        $upd->close();
+                    }
+                }
+            }
+        }
+
+        return $acc;
+    }
+
+    public static function createAccount($user_id, $type, $balance = '0', $service = 'cfds') {
         try {
             $conn = Database::getConnection();
-            
-            // Generate unique account hash
-            $id_hash = rand(1000000000, 9999999999);
-            $leverage = PlatformService::getSetting('default_leverage', 1000);
+            $uid = (int)$user_id;
+            $normalizedService = in_array(strtolower((string)$service), ['cfds', 'options'], true)
+                ? strtolower((string)$service)
+                : 'cfds';
+
+            $existing = self::findServiceAccount($uid, (string)$type, $normalizedService);
+            if ($existing) {
+                return $existing;
+            }
+
+            // Generate unique 10-digit account hash
+            $checkHashStmt = $conn->prepare("SELECT id FROM accounts WHERE id_hash = ? LIMIT 1");
+            do {
+                $id_hash = mt_rand(1000000000, 9999999999);
+                $hashStr = (string)$id_hash;
+                $checkHashStmt->bind_param("s", $hashStr);
+                $checkHashStmt->execute();
+                $existsHash = $checkHashStmt->get_result()->num_rows > 0;
+            } while ($existsHash);
+            $checkHashStmt->close();
+
+            $leverage = (int)PlatformService::getSetting('default_leverage', 1000);
+            if ($normalizedService === 'cfds' && $type === 'real') {
+                $limits = PlanService::getEffectiveCfdLimits($uid);
+                $leverage = min($leverage, (int)$limits['max_leverage']);
+            }
             
             $date = gmdate('Y-m-d H:i:s');
 
-            $stmt = $conn->prepare("INSERT INTO accounts (user_id, id_hash, type, leverage, balance, date) VALUES (?, ?, ?, ?, ?, ?)");
-            $stmt->bind_param("iisids", $user_id, $id_hash, $type, $leverage, $balance, $date); // Fixed: id_hash and user_id are integers, type is string (enum), leverage is int, balance is decimal
+            $stmt = $conn->prepare("INSERT INTO accounts (user_id, id_hash, type, service, leverage, balance, date) VALUES (?, ?, ?, ?, ?, ?, ?)");
+            $stmt->bind_param("isssids", $uid, $hashStr, $type, $normalizedService, $leverage, $balance, $date);
             
             if ($stmt->execute()) {
                 $account_id = $conn->insert_id;
+                $stmt->close();
                 
                 // Get the created account
                 $stmt = $conn->prepare("SELECT * FROM accounts WHERE id = ?");
@@ -53,9 +124,11 @@ class TradeAccountService
                 $stmt->execute();
                 $result = $stmt->get_result();
                 $account = $result->fetch_assoc();
+                $stmt->close();
 
                 return $account;
             } else {
+                $stmt->close();
                 Response::error('Failed to create account', 500);
             }
         } catch (Exception $e) {
@@ -66,12 +139,11 @@ class TradeAccountService
 
     public static function getAccountById($user_id, $id_hash) {
         try {
-            $conn = Database::getConnection();
-            
-            // CRITICAL FIX: id_hash is an integer in database, not string
-            // Type mismatch causes wrong account to be returned in production
-            $stmt = $conn->prepare("SELECT id_hash, type, balance, leverage, first_deposit, status, date FROM accounts WHERE id_hash = ? AND user_id = ?");
-            $stmt->bind_param("ii", $id_hash, $user_id); // Changed from "si" to "ii"
+            $conn = Database::ensureConnection();
+            $hashStr = (string)$id_hash;
+
+            $stmt = $conn->prepare("SELECT id_hash, type, service, balance, leverage, first_deposit, status, date FROM accounts WHERE id_hash = ? AND user_id = ?");
+            $stmt->bind_param("si", $hashStr, $user_id);
             $stmt->execute();
             $result = $stmt->get_result();
 
@@ -117,7 +189,17 @@ class TradeAccountService
         $id_hash = $account['id_hash'];
 
         $conn = Database::getConnection();
-        $leverage = $input['leverage'];
+        $leverage = intval($input['leverage']);
+
+        if (($account['type'] ?? '') === 'real' && ($account['service'] ?? 'cfds') === 'cfds') {
+            $limits = PlanService::getEffectiveCfdLimits((int)$user_id);
+            if ($leverage > (int)$limits['max_leverage']) {
+                Response::error(
+                    "Maximum leverage allowed on your {$limits['plan_name']} plan is 1:{$limits['max_leverage']}.",
+                    422
+                );
+            }
+        }
 
         $stmt = $conn->prepare("UPDATE accounts SET leverage = ? WHERE id_hash = ?");
         $stmt->bind_param("ii", $leverage, $id_hash); // Fixed: id_hash is integer
@@ -173,31 +255,82 @@ class TradeAccountService
         }
     }
 
-    public static function resetAccountBalance($user_id) {
+    public static function resetAccountBalance($user_id, $service = 'cfds') {
         try {
-            $account = self::getUserCurrentAccount($user_id);
-            if($account['type'] === 'real') {
-                Response::error('Real account balance cannot be reset', 400);
-            }
-
+            $normalizedService = in_array(strtolower((string)$service), ['cfds', 'options'], true)
+                ? strtolower((string)$service)
+                : 'cfds';
             $default_balance = PlatformService::getSetting('demo_account_balance', 10000);
-
-            if($account['balance'] == $default_balance) {
-                Response::error('Account balance is default balance', 400);
-            }
-
             $conn = Database::getConnection();
 
-            $stmt = $conn->prepare("UPDATE accounts SET balance = ? WHERE id_hash = ?");
-            $stmt->bind_param("di", $default_balance, $account['id_hash']); // Fixed: id_hash is integer
+            if ($normalizedService === 'options') {
+                $demoOptions = self::findServiceAccount((int)$user_id, 'demo', 'options');
+                if (!$demoOptions) {
+                    $demoOptions = self::ensureDemoOptionsAccount((int)$user_id);
+                }
+                if (!$demoOptions) {
+                    Response::error('Demo options account not found', 404);
+                }
 
-            if ($stmt->execute()) {
-                // Get the updated account data
-                $updated_account = self::getAccountById($user_id, $account['id_hash']);
-                Response::success($updated_account);
-            } else {
-                Response::error('Failed to update account balance', 500);
+                $alreadyDefault = (abs((float)$demoOptions['balance'] - (float)$default_balance) < 0.005);
+                if (!$alreadyDefault) {
+                    $hashStr = (string)$demoOptions['id_hash'];
+                    $stmt = $conn->prepare("UPDATE accounts SET balance = ? WHERE id_hash = ?");
+                    $stmt->bind_param("ds", $default_balance, $hashStr);
+                    if (!$stmt->execute()) {
+                        $stmt->close();
+                        Response::error('Failed to update options demo balance', 500);
+                    }
+                    $stmt->close();
+                }
+
+                $updated = self::getAccountById($user_id, $demoOptions['id_hash']);
+                WebSocketNotificationQueue::queueOptionsBalanceUpdate(
+                    (int)$user_id,
+                    (string)$updated['id_hash'],
+                    (string)$updated['type'],
+                    round((float)$updated['balance'], 2)
+                );
+                $accounts = self::getUserAccounts($user_id);
+                Response::success([
+                    'options_account' => $updated,
+                    'accounts'        => $accounts,
+                    'balance'         => $updated['balance'],
+                    'default_balance' => (float)$default_balance,
+                    'already_default' => $alreadyDefault,
+                ]);
+                return;
             }
+
+            $account = self::getUserCurrentAccount($user_id);
+            if($account['type'] === 'real') {
+                $demoCfds = self::findServiceAccount((int)$user_id, 'demo', 'cfds');
+                if (!$demoCfds) {
+                    Response::error('Real account balance cannot be reset', 400);
+                }
+                $account = $demoCfds;
+            }
+
+            $alreadyDefault = (abs((float)$account['balance'] - (float)$default_balance) < 0.005);
+            if (!$alreadyDefault) {
+                $hashStr = (string)$account['id_hash'];
+                $stmt = $conn->prepare("UPDATE accounts SET balance = ? WHERE id_hash = ?");
+                $stmt->bind_param("ds", $default_balance, $hashStr);
+
+                if (!$stmt->execute()) {
+                    $stmt->close();
+                    Response::error('Failed to update account balance', 500);
+                }
+                $stmt->close();
+            }
+
+            $updated_account = self::getAccountById($user_id, $account['id_hash']);
+            $accounts = self::getUserAccounts($user_id);
+            Response::success(array_merge($updated_account, [
+                'accounts'        => $accounts,
+                'default_balance' => (float)$default_balance,
+                'already_default' => $alreadyDefault,
+            ]));
         } catch (Exception $e) {
             error_log("TradeAccountService::resetAccountBalance - " . $e->getMessage());
             Response::error('Failed to update account balance', 500);
@@ -364,8 +497,9 @@ class TradeAccountService
             $conn = Database::getConnection();
             
             // Verify account belongs to user
-            $stmt = $conn->prepare("SELECT id_hash, status FROM accounts WHERE id_hash = ? AND user_id = ?");
-            $stmt->bind_param("ii", $id_hash, $user_id); // Fixed: id_hash is integer
+            $hashStr = (string)$id_hash;
+            $stmt = $conn->prepare("SELECT id_hash, status, service FROM accounts WHERE id_hash = ? AND user_id = ?");
+            $stmt->bind_param("si", $hashStr, $user_id);
             $stmt->execute();
             $result = $stmt->get_result();
 
@@ -376,15 +510,22 @@ class TradeAccountService
 
             $account = $result->fetch_assoc();
             $id_hash = $account['id_hash'];
+            $service = strtolower((string)($account['service'] ?? 'cfds'));
 
             // Check it is not suspended
             if($account['status'] === 'suspended') {
                 Response::error('Trade account suspended', 400);
             }
 
-            // Update user's current account
-            $stmt = $conn->prepare("UPDATE users SET current_account = ? WHERE id = ?");
-            $stmt->bind_param("ii", $id_hash, $user_id); // Fixed: id_hash is integer
+            // Update user's current account column for the matching service
+            if ($service === 'options') {
+                $stmt = $conn->prepare("UPDATE users SET current_options_account = ? WHERE id = ?");
+                $hashStr = (string)$id_hash;
+                $stmt->bind_param("si", $hashStr, $user_id);
+            } else {
+                $stmt = $conn->prepare("UPDATE users SET current_account = ? WHERE id = ?");
+                $stmt->bind_param("ii", $id_hash, $user_id);
+            }
             
             if ($stmt->execute()) {
                 return $id_hash;
@@ -395,6 +536,98 @@ class TradeAccountService
             error_log("TradeAccountService::switchCurrentAccount - " . $e->getMessage());
             Response::error('Failed to switch current account', 500);
         }
+    }
+
+    public static function switchOptionsMode(int $user_id, string $targetType): array {
+        $typeRaw = trim($targetType);
+        $type = strtolower($typeRaw);
+        $isPlanTarget = in_array($type, ['plan', 'basic', 'premium', 'vip'], true) || stripos($typeRaw, 'PLN') === 0;
+
+        if (!$isPlanTarget && !in_array($type, ['demo', 'real'], true)) {
+            Response::error('Invalid options account mode. Allowed: demo, real, or active plan.', 422);
+        }
+
+        if ($isPlanTarget) {
+            require_once __DIR__ . '/PlanService.php';
+            $plan = PlanService::getActiveUserPlan($user_id);
+            if (!$plan) {
+                $plan = PlanService::getExpiredPlanWithBalance($user_id);
+            }
+            if (!$plan) {
+                Response::error('No active plan account available.', 404);
+            }
+            if (stripos($typeRaw, 'PLN') === 0 && strtoupper((string)$plan['id_hash']) !== strtoupper($typeRaw)) {
+                Response::error('Requested plan account not found.', 404);
+            }
+            if (in_array($type, ['basic', 'premium', 'vip'], true) && strtolower((string)$plan['plan_slug']) !== $type) {
+                Response::error('Requested plan tier does not match your current plan.', 404);
+            }
+
+            $conn = Database::getConnection();
+            $hashStr = (string)$plan['id_hash'];
+            $upd = $conn->prepare("UPDATE users SET current_options_account = ? WHERE id = ?");
+            if ($upd) {
+                $upd->bind_param("si", $hashStr, $user_id);
+                $upd->execute();
+                $upd->close();
+            }
+
+            $planAcc = [
+                'id_hash'   => $hashStr,
+                'type'      => 'plan',
+                'plan_slug' => (string)$plan['plan_slug'],
+                'plan_name' => (string)$plan['name'],
+                'service'   => 'options',
+                'balance'   => number_format((float)$plan['balance'], 2, '.', ''),
+                'profit'    => number_format((float)$plan['profit'], 2, '.', ''),
+                'status'    => (string)$plan['status'],
+            ];
+
+            $payload = PlanService::getUserPlansPayload($user_id);
+            return [
+                'options_account'         => $planAcc,
+                'current_options_account' => $hashStr,
+                'accounts'                => self::getUserAccounts($user_id),
+                'active_plan'             => $payload['active_plan'],
+                'expired_plan'            => $payload['expired_plan'],
+            ];
+        }
+
+        if ($type === 'demo') {
+            $acc = self::ensureDemoOptionsAccount($user_id);
+        } else {
+            $acc = self::findServiceAccount($user_id, 'real', 'options');
+            if (!$acc) {
+                // First time switching from demo to real options account: check KYC trade permission
+                $kycStatus = KycService::checkUserKycPermission('trade', $user_id);
+                if (!$kycStatus['has_access']) {
+                    Response::error($kycStatus['error_message'] ?? 'KYC verification required to open a real options account.', 403);
+                }
+                $acc = self::createAccount($user_id, 'real', '0', 'options');
+            }
+        }
+
+        if (!$acc) {
+            Response::error('Unable to resolve options account.', 500);
+        }
+        if (($acc['status'] ?? 'active') === 'suspended') {
+            Response::error('Options trading account is suspended.', 403);
+        }
+
+        $conn = Database::getConnection();
+        $hashStr = (string)$acc['id_hash'];
+        $upd = $conn->prepare("UPDATE users SET current_options_account = ? WHERE id = ?");
+        if ($upd) {
+            $upd->bind_param("si", $hashStr, $user_id);
+            $upd->execute();
+            $upd->close();
+        }
+
+        return [
+            'options_account'         => $acc,
+            'current_options_account' => $hashStr,
+            'accounts'                => self::getUserAccounts($user_id),
+        ];
     }
 
     public static function updateFirstDeposit($account)

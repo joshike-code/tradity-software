@@ -12,6 +12,14 @@ $action = $_GET['action'] ?? '';
 
 switch ($_SERVER['REQUEST_METHOD']) {
 
+    case 'GET':
+        if ($action === 'visitor-country') {
+            UserController::getVisitorCountry();
+        } else {
+            Response::error('Invalid action', 400);
+        }
+        break;
+
     case 'POST':
         if(isset($_GET['action'])) {
             $action = $_GET['action'];

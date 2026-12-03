@@ -5,8 +5,8 @@ error_reporting(E_ALL);
 
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../core/response.php';
-require_once __DIR__ . '/../services/TradeAccountService.php';
-require_once __DIR__ . '/../services/TransactionService.php';
+require_once __DIR__ . '/../core/WebhookHelper.php';
+require_once __DIR__ . '/../services/WalletService.php';
 require_once __DIR__ . '/../services/NotificationService.php';
 require_once __DIR__ . '/../services/ReferralService.php';
 
@@ -27,11 +27,8 @@ class CardPaymentService
             return Response::error('Credit/Debit Card (Stripe) API keys are not configured. Please add STRIPE_SECRET_KEY to .env', 400);
         }
 
-        $account = TradeAccountService::getUserCurrentAccount($user_id);
-        if (!$account) {
-            return Response::error('User trade account not found.', 404);
-        }
-        $account_id = $account['id_hash'];
+        $account_id = 'wallet';
+        $source = !empty($input['source']) ? trim((string)$input['source']) : 'portfolio';
 
         $conn = Database::getConnection();
         $tx_ref = uniqid("tx_card_");
@@ -45,9 +42,8 @@ class CardPaymentService
         $userStmt->close();
         $customerEmail = $input['email'] ?? ($userRow['email'] ?? 'trader@traditi.com');
 
-        $siteUrl = $keys['platform']['url'] ?? 'http://localhost';
-        $successUrl = $siteUrl . "/payment/callback?method=card&session_id={CHECKOUT_SESSION_ID}&ref=" . $tx_ref;
-        $cancelUrl = $siteUrl . "/deposit-usd";
+        $successUrl = WebhookHelper::buildFrontendCallbackUrl('card', $tx_ref, $source) . '&session_id={CHECKOUT_SESSION_ID}';
+        $cancelUrl = WebhookHelper::buildFrontendCallbackUrl('card', $tx_ref, $source, ['status' => 'cancel']);
 
         $params = [
             'payment_method_types[]' => 'card',
@@ -108,7 +104,8 @@ class CardPaymentService
             'tx_ref' => $tx_ref,
             'public_key' => $stripePublic,
             'checkout_url' => $checkoutUrl,
-            'session_id' => $sessionId
+            'session_id' => $sessionId,
+            'embeddable' => false
         ]);
     }
 
@@ -179,12 +176,12 @@ class CardPaymentService
 
         self::fulfillPayment($payment, $verifiedAmount, $tx_ref);
 
-        $account = TradeAccountService::getAccountById($payment['user_id'], $payment['account']);
+        $walletBalance = WalletService::getBalance((int)$payment['user_id']);
         return Response::success([
             'message' => 'Card payment confirmed and balance updated',
             'status' => 'success',
             'amount' => $verifiedAmount,
-            'balance' => $account['balance'],
+            'balance' => $walletBalance,
             'tx_ref' => $tx_ref
         ]);
     }
@@ -202,26 +199,9 @@ class CardPaymentService
             $upStmt->execute();
             $upStmt->close();
 
-            $updateBalanceSql = "UPDATE accounts SET balance = balance + ? WHERE id_hash = ?";
-            $balanceStmt = $conn->prepare($updateBalanceSql);
-            $balanceStmt->bind_param("ds", $amount, $payment['account']);
-            $balanceStmt->execute();
-            $balanceStmt->close();
-
-            $account = TradeAccountService::getAccountById($payment['user_id'], $payment['account']);
-            NotificationService::sendDepositApprovedNotification($payment['user_id'], $amount, 'USD');
-
-            TransactionService::createTransaction(
-                $payment['user_id'],
-                $payment['account'],
-                'wallet',
-                'deposit',
-                $tx_ref,
-                "+" . $amount,
-                $account['balance']
-            );
-
-            ReferralService::handleReferralBonus($payment['user_id'], $amount, $tx_ref);
+            WalletService::credit((int)$payment['user_id'], $amount, $tx_ref, 'deposit', true);
+            NotificationService::sendDepositApprovedNotification((int)$payment['user_id'], $amount, 'USD');
+            ReferralService::handleReferralBonus((string)$payment['user_id'], $amount, $tx_ref);
 
             $conn->commit();
             return true;
@@ -234,7 +214,7 @@ class CardPaymentService
     public static function handleStripeWebhook()
     {
         $rawPayload = file_get_contents("php://input");
-        $sigHeader = $_SERVER['HTTP_STRIPE_SIGNATURE'] ?? '';
+        $sigHeader = WebhookHelper::getHeader('Stripe-Signature');
         $keys = require(__DIR__ . '/../config/keys.php');
         $webhookSecret = $keys['stripe']['webhook_secret'] ?? '';
 

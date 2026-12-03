@@ -27,8 +27,10 @@ class TransactionService
             $user = $result->fetch_assoc();
             $current_account = $user['current_account'];
 
-            $stmt = $conn->prepare("SELECT id, type, trx, ref, amount, balance, date FROM transactions WHERE userid = ? AND account = ? ORDER BY date DESC");
-            $stmt->bind_param("ss", $user_id, $current_account);
+            $requestedAccount = isset($_GET['account']) ? trim((string)$_GET['account']) : '';
+            $targetAccount = $requestedAccount !== '' ? $requestedAccount : $current_account;
+            $stmt = $conn->prepare("SELECT id, account, type, trx, ref, amount, balance, date FROM transactions WHERE userid = ? AND account = ? ORDER BY date DESC");
+            $stmt->bind_param("ss", $user_id, $targetAccount);
             $stmt->execute();
             $result = $stmt->get_result();
 

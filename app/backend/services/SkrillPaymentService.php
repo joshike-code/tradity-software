@@ -5,8 +5,8 @@ error_reporting(E_ALL);
 
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../core/response.php';
-require_once __DIR__ . '/../services/TradeAccountService.php';
-require_once __DIR__ . '/../services/TransactionService.php';
+require_once __DIR__ . '/../core/WebhookHelper.php';
+require_once __DIR__ . '/../services/WalletService.php';
 require_once __DIR__ . '/../services/NotificationService.php';
 require_once __DIR__ . '/../services/ReferralService.php';
 
@@ -20,11 +20,8 @@ class SkrillPaymentService
             return Response::error('Invalid amount provided.', 400);
         }
 
-        $account = TradeAccountService::getUserCurrentAccount($user_id);
-        if (!$account) {
-            return Response::error('User trade account not found.', 404);
-        }
-        $account_id = $account['id_hash'];
+        $account_id = 'wallet';
+        $source = !empty($input['source']) ? trim((string)$input['source']) : 'portfolio';
 
         $method = strtolower($input['method'] ?? 'skrill');
         $isOneTap = ($method === 'skrill1tap');
@@ -39,10 +36,9 @@ class SkrillPaymentService
             return Response::error('Skrill API credentials are not configured. Please add SKRILL_MERCHANT_EMAIL to .env', 400);
         }
 
-        $siteUrl = $keys['platform']['url'] ?? 'http://localhost';
-        $statusUrl = $siteUrl . '/routes/skrillWebhook.php';
-        $returnUrl = $siteUrl . '/payment/callback?method=' . $method . '&ref=' . $tx_ref;
-        $cancelUrl = $siteUrl . '/deposit-usd';
+        $statusUrl = WebhookHelper::getBackendBaseUrl() . 'api/webhook/skrill';
+        $returnUrl = WebhookHelper::buildFrontendCallbackUrl($method, $tx_ref, $source);
+        $cancelUrl = WebhookHelper::buildFrontendCallbackUrl($method, $tx_ref, $source, ['status' => 'cancel']);
 
         // Official Skrill Quick Checkout parameters
         $formFields = [
@@ -86,7 +82,8 @@ class SkrillPaymentService
             'method' => $method,
             'tx_ref' => $tx_ref,
             'checkout_url' => $checkoutUrl,
-            'form_fields' => $formFields
+            'form_fields' => $formFields,
+            'embeddable' => false
         ]);
     }
 
@@ -141,26 +138,9 @@ class SkrillPaymentService
             $upStmt->execute();
             $upStmt->close();
 
-            $updateBalanceSql = "UPDATE accounts SET balance = balance + ? WHERE id_hash = ?";
-            $balanceStmt = $conn->prepare($updateBalanceSql);
-            $balanceStmt->bind_param("ds", $amount, $payment['account']);
-            $balanceStmt->execute();
-            $balanceStmt->close();
-
-            $account = TradeAccountService::getAccountById($payment['user_id'], $payment['account']);
-            NotificationService::sendDepositApprovedNotification($payment['user_id'], $amount, 'USD');
-
-            TransactionService::createTransaction(
-                $payment['user_id'],
-                $payment['account'],
-                'wallet',
-                'deposit',
-                $tx_ref,
-                "+" . $amount,
-                $account['balance']
-            );
-
-            ReferralService::handleReferralBonus($payment['user_id'], $amount, $tx_ref);
+            WalletService::credit((int)$payment['user_id'], $amount, $tx_ref, 'deposit', true);
+            NotificationService::sendDepositApprovedNotification((int)$payment['user_id'], $amount, 'USD');
+            ReferralService::handleReferralBonus((string)$payment['user_id'], $amount, $tx_ref);
 
             $conn->commit();
             return true;

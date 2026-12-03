@@ -1,0 +1,220 @@
+.qsc {
+  background: var(--color-slate-75, #f5f5f5);
+  width: 100%
+}
+
+.qsc__container {
+  max-width: var(--content-width-1280);
+  padding: var(--spacing-56, 3.5rem)var(--spacing-16, 1rem);
+  box-sizing: border-box;
+  align-items: center;
+  gap: var(--spacing-48, 3rem);
+  flex-direction: column;
+  margin: 0 auto;
+  display: flex
+}
+
+@media (min-width:992px) {
+  .qsc__container {
+    padding: var(--spacing-112, 7rem)var(--spacing-24, 1.5rem)
+  }
+}
+
+.qsc__title {
+  text-align: start;
+  width: 100%;
+  color: var(--color-slate-1200, #171717);
+  font-family: var(--typography-h2-font-family, var(--font-family-base));
+  font-size: var(--typography-h2-font-size, 2.5rem);
+  font-weight: var(--typography-h2-font-weight, 700);
+  line-height: var(--typography-h2-line-height, 1.2);
+  margin: 0
+}
+
+@media (min-width:768px) {
+  .qsc--title-center-md .qsc__title {
+    text-align: center
+  }
+}
+
+.qsc__slider {
+  align-items: center;
+  gap: var(--spacing-32, 2rem);
+  flex-direction: column;
+  width: 100%;
+  display: flex
+}
+
+.qsc__frame {
+  width: 100%;
+  max-width: 66.5rem;
+  position: relative
+}
+
+.qsc__mark {
+  object-fit: contain;
+  pointer-events: none;
+  z-index: 2;
+  width: 22%;
+  max-width: 5.5rem;
+  height: auto;
+  display: block;
+  position: absolute
+}
+
+.qsc__mark--tl {
+  top: 0
+}
+
+.qsc__mark--tl:not(:-webkit-any(:lang(ae), :lang(ar), :lang(arc), :lang(bcc), :lang(bqi), :lang(ckb), :lang(dv), :lang(fa), :lang(glk), :lang(he), :lang(ku), :lang(mzn), :lang(nqo), :lang(pnb), :lang(ps), :lang(sd), :lang(ug), :lang(ur), :lang(yi))) {
+  left: 0
+}
+
+.qsc__mark--tl:not(:-moz-any(:lang(ae), :lang(ar), :lang(arc), :lang(bcc), :lang(bqi), :lang(ckb), :lang(dv), :lang(fa), :lang(glk), :lang(he), :lang(ku), :lang(mzn), :lang(nqo), :lang(pnb), :lang(ps), :lang(sd), :lang(ug), :lang(ur), :lang(yi))) {
+  left: 0
+}
+
+.qsc__mark--tl:not(:is(:lang(ae), :lang(ar), :lang(arc), :lang(bcc), :lang(bqi), :lang(ckb), :lang(dv), :lang(fa), :lang(glk), :lang(he), :lang(ku), :lang(mzn), :lang(nqo), :lang(pnb), :lang(ps), :lang(sd), :lang(ug), :lang(ur), :lang(yi))) {
+  left: 0
+}
+
+.qsc__mark--tl:-webkit-any(:lang(ae), :lang(ar), :lang(arc), :lang(bcc), :lang(bqi), :lang(ckb), :lang(dv), :lang(fa), :lang(glk), :lang(he), :lang(ku), :lang(mzn), :lang(nqo), :lang(pnb), :lang(ps), :lang(sd), :lang(ug), :lang(ur), :lang(yi)) {
+  right: 0
+}
+
+.qsc__mark--tl:-moz-any(:lang(ae), :lang(ar), :lang(arc), :lang(bcc), :lang(bqi), :lang(ckb), :lang(dv), :lang(fa), :lang(glk), :lang(he), :lang(ku), :lang(mzn), :lang(nqo), :lang(pnb), :lang(ps), :lang(sd), :lang(ug), :lang(ur), :lang(yi)) {
+  right: 0
+}
+
+.qsc__mark--tl:is(:lang(ae), :lang(ar), :lang(arc), :lang(bcc), :lang(bqi), :lang(ckb), :lang(dv), :lang(fa), :lang(glk), :lang(he), :lang(ku), :lang(mzn), :lang(nqo), :lang(pnb), :lang(ps), :lang(sd), :lang(ug), :lang(ur), :lang(yi)) {
+  right: 0
+}
+
+.qsc__mark--br {
+  bottom: 0
+}
+
+.qsc__mark--br:not(:-webkit-any(:lang(ae), :lang(ar), :lang(arc), :lang(bcc), :lang(bqi), :lang(ckb), :lang(dv), :lang(fa), :lang(glk), :lang(he), :lang(ku), :lang(mzn), :lang(nqo), :lang(pnb), :lang(ps), :lang(sd), :lang(ug), :lang(ur), :lang(yi))) {
+  right: 0
+}
+
+.qsc__mark--br:not(:-moz-any(:lang(ae), :lang(ar), :lang(arc), :lang(bcc), :lang(bqi), :lang(ckb), :lang(dv), :lang(fa), :lang(glk), :lang(he), :lang(ku), :lang(mzn), :lang(nqo), :lang(pnb), :lang(ps), :lang(sd), :lang(ug), :lang(ur), :lang(yi))) {
+  right: 0
+}
+
+.qsc__mark--br:not(:is(:lang(ae), :lang(ar), :lang(arc), :lang(bcc), :lang(bqi), :lang(ckb), :lang(dv), :lang(fa), :lang(glk), :lang(he), :lang(ku), :lang(mzn), :lang(nqo), :lang(pnb), :lang(ps), :lang(sd), :lang(ug), :lang(ur), :lang(yi))) {
+  right: 0
+}
+
+.qsc__mark--br:-webkit-any(:lang(ae), :lang(ar), :lang(arc), :lang(bcc), :lang(bqi), :lang(ckb), :lang(dv), :lang(fa), :lang(glk), :lang(he), :lang(ku), :lang(mzn), :lang(nqo), :lang(pnb), :lang(ps), :lang(sd), :lang(ug), :lang(ur), :lang(yi)) {
+  left: 0
+}
+
+.qsc__mark--br:-moz-any(:lang(ae), :lang(ar), :lang(arc), :lang(bcc), :lang(bqi), :lang(ckb), :lang(dv), :lang(fa), :lang(glk), :lang(he), :lang(ku), :lang(mzn), :lang(nqo), :lang(pnb), :lang(ps), :lang(sd), :lang(ug), :lang(ur), :lang(yi)) {
+  left: 0
+}
+
+.qsc__mark--br:is(:lang(ae), :lang(ar), :lang(arc), :lang(bcc), :lang(bqi), :lang(ckb), :lang(dv), :lang(fa), :lang(glk), :lang(he), :lang(ku), :lang(mzn), :lang(nqo), :lang(pnb), :lang(ps), :lang(sd), :lang(ug), :lang(ur), :lang(yi)) {
+  left: 0
+}
+
+@media (min-width:992px) {
+  .qsc__mark {
+    width: 28%;
+    max-width: 10rem
+  }
+
+  .qsc__mark--br {
+    bottom: var(--spacing-32, 2rem)
+  }
+}
+
+.qsc__card {
+  border-radius: var(--radius-2xl, 1.5rem);
+  background: #fff;
+  width: 100%;
+  display: grid;
+  position: relative
+}
+
+.qsc__slide {
+  opacity: 0;
+  visibility: hidden;
+  z-index: 0;
+  flex-direction: column;
+  grid-area: 1/1;
+  justify-content: center;
+  align-items: center;
+  min-height: 24rem;
+  display: flex
+}
+
+.qsc__slide--active {
+  opacity: 1;
+  visibility: visible;
+  z-index: 1
+}
+
+.qsc__content {
+  width: 100%;
+  max-width: 39.625rem;
+  padding: 5.5rem var(--spacing-24, 1.5rem);
+  box-sizing: border-box;
+  align-items: center;
+  gap: var(--spacing-16, 1rem);
+  flex-direction: column;
+  margin: 0 auto;
+  display: flex
+}
+
+@media (min-width:992px) {
+  .qsc__content {
+    padding: 6rem var(--spacing-32, 2rem)
+  }
+}
+
+.qsc__mark-inline {
+  display: none
+}
+
+.qsc__quote {
+  text-align: center;
+  color: var(--color-slate-1300, #0e0e0e);
+  font-family: var(--typography-body-md-font-family, var(--font-family-base));
+  font-size: var(--typography-body-md-font-size, 1rem);
+  line-height: var(--typography-body-md-line-height, 1.5);
+  margin: 0
+}
+
+.qsc__meta {
+  align-items: center;
+  gap: var(--spacing-4, .25rem);
+  flex-direction: column;
+  display: flex
+}
+
+.qsc__author,
+.qsc__date {
+  color: var(--color-slate-1200, #171717);
+  font-weight: 600
+}
+
+.qsc__dots {
+  justify-content: center;
+  gap: var(--spacing-8, .5rem);
+  display: flex
+}
+
+.qsc__dot {
+  background: var(--color-slate-400, #c4c4c4);
+  cursor: pointer;
+  border: 0;
+  border-radius: 999px;
+  width: 8px;
+  height: 8px;
+  padding: 0
+}
+
+.qsc__dot--active {
+  background: var(--color-slate-1200, #171717)
+}

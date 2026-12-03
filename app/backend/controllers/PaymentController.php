@@ -23,6 +23,8 @@ require_once __DIR__ . '/../services/PolPaymentService.php';
 require_once __DIR__ . '/../services/IcashonePaymentService.php';
 require_once __DIR__ . '/../services/PayPalService.php';
 require_once __DIR__ . '/../services/VoucherryPaymentService.php';
+require_once __DIR__ . '/../services/PlatformService.php';
+require_once __DIR__ . '/../services/PaymentoService.php';
 require_once __DIR__ . '/../core/response.php';
 require_once __DIR__ . '/../core/SanitizationService.php';
 require_once __DIR__ . '/../middleware/Validator.php';
@@ -92,14 +94,19 @@ class PaymentController {
             Response::error($kycStatus['error_message'] ?? 'KYC verification required', 403);
         }
 
+        $system = PlatformService::getSetting('crypto_payment_system', 'manual');
+        if ($system === 'paymento') {
+            PaymentoService::createPayment($user_id, $input);
+            return;
+        }
+
         // Preserve raw proof base64 without htmlspecialchars
         if (!empty($rawInput['proof'])) {
             $input['proof'] = $rawInput['proof'];
         }
 
-        $proofSetting = PlatformService::getSetting('upload_deposit_proof', 'optional');
-        if ($proofSetting === 'required' && empty($input['proof'])) {
-            Response::error('Payment proof is required for this deposit.', 422);
+        if (empty($input['proof'])) {
+            Response::error('Payment proof is required for manual crypto deposits.', 422);
         }
 
         CryptoPaymentService::createCryptoPayment($user_id, $input);
@@ -126,9 +133,8 @@ class PaymentController {
             $input['proof'] = $rawInput['proof'];
         }
 
-        $proofSetting = PlatformService::getSetting('upload_deposit_proof', 'optional');
-        if ($proofSetting === 'required' && empty($input['proof'])) {
-            Response::error('Payment proof is required for this deposit.', 422);
+        if (empty($input['proof'])) {
+            Response::error('Payment proof is required for bank transfer deposits.', 422);
         }
 
         BankAccountsService::createBankPayment($user_id, $input);
@@ -246,10 +252,11 @@ class PaymentController {
 
     public static function confirmPayPalPayment($user_id, $rawInput) {
         $input = SanitizationService::sanitize($rawInput);
-        $rules = ['tx_ref' => 'required|string'];
-        $input_errors = Validator::validate($input, $rules);
-        if(!empty($input_errors)) {
-            Response::error(['validation_errors' => $input_errors], 422);
+        if (empty($input['order_id']) && !empty($input['token'])) {
+            $input['order_id'] = $input['token'];
+        }
+        if (empty($input['tx_ref']) && empty($input['order_id'])) {
+            Response::error(['validation_errors' => ['tx_ref' => ['Transaction reference or PayPal token is required.']]], 422);
         }
         PayPalService::confirmPayPalPayment($user_id, $input);
     }
@@ -543,5 +550,33 @@ class PaymentController {
             Response::error(['validation_errors' => $input_errors], 422);
         }
         VoucherryPaymentService::confirmVoucherryPayment($user_id, $input);
+    }
+
+    // --- Paymento Crypto Gateway ---
+    public static function initiatePaymentoPayment($user_id, $rawInput) {
+        $input = SanitizationService::sanitize($rawInput);
+        $rules = [
+            'amount' => 'required|float',
+            'coin'   => 'required|string',
+        ];
+        $input_errors = Validator::validate($input, $rules);
+        if(!empty($input_errors)) {
+            Response::error(['validation_errors' => $input_errors], 422);
+        }
+
+        $kycStatus = KycService::checkUserKycPermission('deposit', $user_id);
+        if(!$kycStatus['has_access']) {
+            Response::error($kycStatus['error_message'] ?? 'KYC verification required', 403);
+        }
+
+        PaymentoService::createPayment($user_id, $input);
+    }
+
+    public static function confirmPaymentoPayment($user_id, $rawInput) {
+        $input = SanitizationService::sanitize($rawInput);
+        if (empty($input['tx_ref']) && empty($input['token'])) {
+            Response::error(['validation_errors' => ['tx_ref' => ['Transaction reference or Paymento token is required.']]], 422);
+        }
+        PaymentoService::verifyPayment($user_id, $input);
     }
 }

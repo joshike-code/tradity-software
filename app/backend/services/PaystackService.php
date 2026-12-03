@@ -5,8 +5,8 @@ error_reporting(E_ALL);
 
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../core/response.php';
-require_once __DIR__ . '/../services/TradeAccountService.php';
-require_once __DIR__ . '/../services/TransactionService.php';
+require_once __DIR__ . '/../core/WebhookHelper.php';
+require_once __DIR__ . '/../services/WalletService.php';
 require_once __DIR__ . '/../services/NotificationService.php';
 require_once __DIR__ . '/../services/ReferralService.php';
 
@@ -27,11 +27,8 @@ class PaystackService
             return Response::error('Paystack API keys are not configured. Please add PAYSTACK_SECRET_KEY to .env', 400);
         }
 
-        $account = TradeAccountService::getUserCurrentAccount($user_id);
-        if (!$account) {
-            return Response::error('User trade account not found.', 404);
-        }
-        $account_id = $account['id_hash'];
+        $account_id = 'wallet';
+        $source = !empty($input['source']) ? trim((string)$input['source']) : 'portfolio';
 
         $conn = Database::getConnection();
         $tx_ref = uniqid("tx_paystack_");
@@ -47,7 +44,7 @@ class PaystackService
 
         // Official Paystack Transaction Initialization API
         $ch = curl_init('https://api.paystack.co/transaction/initialize');
-        $callbackUrl = ($keys['platform']['url'] ?? 'http://localhost') . '/payment/callback?method=paystack';
+        $callbackUrl = WebhookHelper::buildFrontendCallbackUrl('paystack', $tx_ref, $source);
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_POST => true,
@@ -97,7 +94,8 @@ class PaystackService
             'public_key' => $publicKey,
             'checkout_url' => $authorizationUrl,
             'authorization_url' => $authorizationUrl,
-            'access_code' => $accessCode
+            'access_code' => $accessCode,
+            'embeddable' => false
         ]);
     }
 
@@ -167,12 +165,12 @@ class PaystackService
 
         self::fulfillPayment($payment, $verifiedAmount, $tx_ref);
 
-        $account = TradeAccountService::getAccountById($payment['user_id'], $payment['account']);
+        $walletBalance = WalletService::getBalance((int)$payment['user_id']);
         return Response::success([
             'message' => 'Paystack payment confirmed and balance updated',
             'status' => 'success',
             'amount' => $verifiedAmount,
-            'balance' => $account['balance'],
+            'balance' => $walletBalance,
             'tx_ref' => $tx_ref
         ]);
     }
@@ -190,26 +188,9 @@ class PaystackService
             $upStmt->execute();
             $upStmt->close();
 
-            $updateBalanceSql = "UPDATE accounts SET balance = balance + ? WHERE id_hash = ?";
-            $balanceStmt = $conn->prepare($updateBalanceSql);
-            $balanceStmt->bind_param("ds", $amount, $payment['account']);
-            $balanceStmt->execute();
-            $balanceStmt->close();
-
-            $account = TradeAccountService::getAccountById($payment['user_id'], $payment['account']);
-            NotificationService::sendDepositApprovedNotification($payment['user_id'], $amount, 'USD');
-
-            TransactionService::createTransaction(
-                $payment['user_id'],
-                $payment['account'],
-                'wallet',
-                'deposit',
-                $tx_ref,
-                "+" . $amount,
-                $account['balance']
-            );
-
-            ReferralService::handleReferralBonus($payment['user_id'], $amount, $tx_ref);
+            WalletService::credit((int)$payment['user_id'], $amount, $tx_ref, 'deposit', true);
+            NotificationService::sendDepositApprovedNotification((int)$payment['user_id'], $amount, 'USD');
+            ReferralService::handleReferralBonus((string)$payment['user_id'], $amount, $tx_ref);
 
             $conn->commit();
             return true;
@@ -224,7 +205,7 @@ class PaystackService
         $input = file_get_contents("php://input");
         $keys = require(__DIR__ . '/../config/keys.php');
         $secretKey = $keys['paystack']['secret_key'] ?? '';
-        $signature = $_SERVER['HTTP_X_PAYSTACK_SIGNATURE'] ?? '';
+        $signature = WebhookHelper::getHeader('X-Paystack-Signature');
 
         if (empty($secretKey)) {
             http_response_code(500);
@@ -234,47 +215,192 @@ class PaystackService
 
         // Validate HMAC-SHA512 signature
         $computed = hash_hmac('sha512', $input, $secretKey);
-        if ($signature !== $computed) {
+        if (!hash_equals($computed, $signature)) {
             http_response_code(401);
             echo json_encode(['status' => 'error', 'message' => 'Invalid signature']);
             exit;
         }
 
         $payload = json_decode($input, true);
-        if (!isset($payload['event']) || $payload['event'] !== 'charge.success') {
-            Response::success("Ignored non-success event");
-        }
-
+        $eventName = $payload['event'] ?? '';
         $data = $payload['data'] ?? null;
-        if (!$data || !isset($data['reference'], $data['amount'])) {
-            Response::error("Invalid webhook payload", 400);
+
+        if ($eventName === 'charge.success') {
+            if (!$data || !isset($data['reference'], $data['amount'])) {
+                Response::error("Invalid webhook payload", 400);
+            }
+
+            $tx_ref = $data['reference'];
+            $amount = $data['amount'] / 100;
+
+            $conn = Database::getConnection();
+            $stmt = $conn->prepare("SELECT id, user_id, account, amount, status FROM payments WHERE tx_ref = ? LIMIT 1");
+            $stmt->bind_param("s", $tx_ref);
+            $stmt->execute();
+            $result = $stmt->get_result();
+
+            if ($result->num_rows === 0) {
+                Response::success("Transaction not recognized: $tx_ref");
+            }
+
+            $payment = $result->fetch_assoc();
+            $stmt->close();
+
+            if ($payment['status'] === 'success') {
+                Response::success("Transaction already fulfilled");
+            }
+
+            try {
+                self::fulfillPayment($payment, $amount, $tx_ref);
+                Response::success("Webhook processed: wallet balance credited");
+            } catch (Exception $e) {
+                Response::error("Webhook error: " . $e->getMessage(), 500);
+            }
         }
 
-        $tx_ref = $data['reference'];
-        $amount = $data['amount'] / 100;
+        if (in_array($eventName, ['transfer.success', 'transfer.failed', 'transfer.reversed'], true)) {
+            $tx_ref = $data['reference'] ?? null;
+            if ($tx_ref) {
+                $conn = Database::getConnection();
+                $stmt = $conn->prepare("SELECT id, user_id, amount, status FROM payments WHERE tx_ref = ? AND method = 'withdrawal' LIMIT 1");
+                $stmt->bind_param("s", $tx_ref);
+                $stmt->execute();
+                $payment = $stmt->get_result()->fetch_assoc();
+                $stmt->close();
 
-        $conn = Database::getConnection();
-        $stmt = $conn->prepare("SELECT id, user_id, account, amount, status FROM payments WHERE tx_ref = ? LIMIT 1");
-        $stmt->bind_param("s", $tx_ref);
-        $stmt->execute();
-        $result = $stmt->get_result();
+                if ($payment) {
+                    if ($eventName === 'transfer.success' && $payment['status'] !== 'success') {
+                        $upd = $conn->prepare("UPDATE payments SET status = 'success' WHERE id = ?");
+                        $upd->bind_param("i", $payment['id']);
+                        $upd->execute();
+                        $upd->close();
+                    } elseif (($eventName === 'transfer.failed' || $eventName === 'transfer.reversed') && !in_array($payment['status'], ['failed', 'cancelled'], true)) {
+                        $conn->begin_transaction();
+                        try {
+                            $upd = $conn->prepare("UPDATE payments SET status = 'failed' WHERE id = ?");
+                            $upd->bind_param("i", $payment['id']);
+                            $upd->execute();
+                            $upd->close();
 
-        if ($result->num_rows === 0) {
-            Response::success("Transaction not recognized: $tx_ref");
+                            $refundAmount = floatval($payment['amount']);
+                            WalletService::credit((int)$payment['user_id'], $refundAmount, $tx_ref . '_refund', 'deposit', true);
+                            NotificationService::sendWithdrawalRejectedNotification((int)$payment['user_id'], $refundAmount, 'Paystack transfer failed (' . $eventName . ')');
+                            $conn->commit();
+                        } catch (\Throwable $e) {
+                            $conn->rollback();
+                        }
+                    }
+                }
+            }
         }
 
-        $payment = $result->fetch_assoc();
-        $stmt->close();
+        Response::success("Webhook event processed");
+    }
 
-        if ($payment['status'] === 'success') {
-            Response::success("Transaction already fulfilled");
+    /**
+     * Automated Paystack Transfer Payout triggered only when Admin approves a Paystack withdrawal.
+     */
+    public static function initiatePayout(array $pending_withdrawal): array
+    {
+        $keys = require(__DIR__ . '/../config/keys.php');
+        $secretKey = trim((string)($keys['paystack']['secret_key'] ?? ''));
+        if ($secretKey === '') {
+            return [
+                'success' => false,
+                'message' => 'Paystack secret key is not configured.'
+            ];
         }
 
-        try {
-            self::fulfillPayment($payment, $amount, $tx_ref);
-            Response::success("Webhook processed: trade account balance credited");
-        } catch (Exception $e) {
-            Response::error("Webhook error: " . $e->getMessage(), 500);
+        $accountNumber = trim((string)($pending_withdrawal['account_number'] ?? ''));
+        $bankCode      = trim((string)($pending_withdrawal['ifsc_code'] ?? ''));
+        $accountName   = trim((string)($pending_withdrawal['account_name'] ?? 'Customer'));
+        $amountUsd     = floatval($pending_withdrawal['amount'] ?? 0);
+        $reference     = trim((string)($pending_withdrawal['payment_ref'] ?? uniqid('ps_out_')));
+
+        if ($accountNumber === '' || $bankCode === '' || $amountUsd <= 0) {
+            return [
+                'success' => false,
+                'message' => 'Account number, bank code, and positive amount are required for Paystack transfer.'
+            ];
         }
+
+        // Step 1: Create Transfer Recipient
+        $ch = curl_init('https://api.paystack.co/transferrecipient');
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST           => true,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT        => 12,
+            CURLOPT_POSTFIELDS     => json_encode([
+                'type'           => 'nuban',
+                'name'           => $accountName,
+                'account_number' => $accountNumber,
+                'bank_code'      => $bankCode,
+                'currency'       => 'NGN',
+            ]),
+            CURLOPT_HTTPHEADER     => [
+                'Authorization: Bearer ' . $secretKey,
+                'Content-Type: application/json',
+            ],
+        ]);
+        $recRaw = curl_exec($ch);
+        $recCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        $recData = $recRaw ? json_decode($recRaw, true) : null;
+        $recipientCode = $recData['data']['recipient_code'] ?? '';
+        if ($recCode >= 400 || empty($recipientCode)) {
+            return [
+                'success' => false,
+                'message' => $recData['message'] ?? 'Failed to create Paystack transfer recipient.'
+            ];
+        }
+
+        // Step 2: Convert USD using cached exchange rate if present, else fallback 1600
+        $ngnRate = 1600.0;
+        $cacheFile = __DIR__ . '/../cache/exchange_rate.json';
+        if (file_exists($cacheFile)) {
+            $rateCache = json_decode((string)@file_get_contents($cacheFile), true);
+            if (!empty($rateCache['rate']) && floatval($rateCache['rate']) > 0) {
+                $ngnRate = floatval($rateCache['rate']);
+            }
+        }
+        $amountKobo = (int)round($amountUsd * $ngnRate * 100);
+
+        $ch2 = curl_init('https://api.paystack.co/transfer');
+        curl_setopt_array($ch2, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST           => true,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT        => 12,
+            CURLOPT_POSTFIELDS     => json_encode([
+                'source'    => 'balance',
+                'amount'    => $amountKobo,
+                'recipient' => $recipientCode,
+                'reference' => $reference,
+                'reason'    => 'Traditi Withdrawal #' . ($pending_withdrawal['id'] ?? ''),
+            ]),
+            CURLOPT_HTTPHEADER     => [
+                'Authorization: Bearer ' . $secretKey,
+                'Content-Type: application/json',
+            ],
+        ]);
+        $trRaw = curl_exec($ch2);
+        $trCode = (int)curl_getinfo($ch2, CURLINFO_HTTP_CODE);
+        curl_close($ch2);
+
+        $trData = $trRaw ? json_decode($trRaw, true) : null;
+        if ($trCode >= 400 || empty($trData['status'])) {
+            return [
+                'success' => false,
+                'message' => $trData['message'] ?? 'Paystack transfer initiation failed.'
+            ];
+        }
+
+        return [
+            'success' => true,
+            'message' => 'Paystack transfer initiated',
+            'data'    => $trData['data'] ?? null,
+        ];
     }
 }

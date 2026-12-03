@@ -196,11 +196,7 @@ class BankAccountsService
             Response::error('Invalid bank account selected. Please transfer to an official company bank account.', 400);
         }
 
-        $account = TradeAccountService::getUserCurrentAccount($user_id);
-        if (!$account) {
-            Response::error('User trading account not found.', 404);
-        }
-        $account_id = $account['id_hash'];
+        $account_id = 'wallet';
 
         $tx_ref = uniqid("tx_");
         $date = gmdate('Y-m-d H:i:s');
@@ -210,6 +206,9 @@ class BankAccountsService
         if (!empty($input['proof'])) {
             require_once __DIR__ . '/PaymentService.php';
             $proofPath = PaymentService::saveProofFile($user_id, $input['proof']);
+            if (!$proofPath) {
+                Response::error('Invalid payment proof file. Allowed types: JPG, PNG, WEBP, PDF up to 5MB.', 422);
+            }
         }
 
         $stmt = $conn->prepare("INSERT INTO payments (user_id, account, amount, tx_ref, method, status, bank_name, account_number, ifsc_code, branch, type, payment_type, proof, date)
@@ -226,6 +225,8 @@ class BankAccountsService
             Response::error('Could not submit bank payment.', 500);
         }
         $stmt->close();
+
+        NotificationService::sendDepositPendingNotification($user_id, $amount, 'Bank Transfer');
 
         return Response::success([
             'message' => 'Bank transfer deposit request submitted for admin approval',
@@ -253,7 +254,7 @@ class BankAccountsService
             Response::error('Invalid status value. Must be success or failed', 400);
         }
 
-        $paymentStmt = $conn->prepare("SELECT user_id, tx_ref, account, amount FROM payments WHERE id = ? AND method = 'bank'");
+        $paymentStmt = $conn->prepare("SELECT user_id, tx_ref, account, amount, status FROM payments WHERE id = ? AND method = 'bank'");
         if (!$paymentStmt) {
             Response::error('Invalid payment selection', 400);
         }
@@ -271,6 +272,15 @@ class BankAccountsService
             $amount = floatval($payment['amount']);
         }
 
+        if ($payment['status'] === 'success') {
+            Response::success([
+                'message' => 'Bank payment already approved',
+                'status' => 'success',
+                'amount' => $amount,
+                'id' => $id
+            ]);
+        }
+
         $stmt = $conn->prepare("UPDATE payments SET status = ?, amount = ? WHERE id = ?");
         $stmt->bind_param("sds", $status, $amount, $id);
 
@@ -280,29 +290,14 @@ class BankAccountsService
         }
         $stmt->close();
 
-        // If approved, update user trading account balance and notify
+        // Credit user's central wallet on approval and notify
         if ($status === 'success') {
-            $updateBalanceSql = "UPDATE accounts SET balance = balance + ? WHERE id_hash = ?";
-            $balanceStmt = $conn->prepare($updateBalanceSql);
-            $balanceStmt->bind_param("ds", $amount, $payment['account']);
-            $balanceStmt->execute();
-            $balanceStmt->close();
-
-            $account = TradeAccountService::getAccountById($payment['user_id'], $payment['account']);
-
-            NotificationService::sendDepositApprovedNotification($payment['user_id'], $amount, 'USD');
-
-            TransactionService::createTransaction(
-                $payment['user_id'],
-                $payment['account'],
-                'wallet',
-                'deposit',
-                $payment['tx_ref'],
-                "+$amount",
-                $account['balance']
-            );
-
-            ReferralService::handleReferralBonus($payment['user_id'], $amount, $payment['tx_ref']);
+            require_once __DIR__ . '/WalletService.php';
+            WalletService::credit((int)$payment['user_id'], $amount, $payment['tx_ref'], 'deposit', false);
+            NotificationService::sendDepositApprovedNotification((int)$payment['user_id'], $amount, 'USD');
+            ReferralService::handleReferralBonus((string)$payment['user_id'], $amount, $payment['tx_ref']);
+        } elseif ($status === 'failed') {
+            NotificationService::sendDepositRejectedNotification((int)$payment['user_id'], $amount);
         }
 
         Response::success([

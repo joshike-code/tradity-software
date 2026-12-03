@@ -1,0 +1,1131 @@
+<?php
+
+ini_set('display_errors', 1);
+ini_set('display_startup_errors', 1);
+error_reporting(E_ALL);
+
+require_once __DIR__ . '/../config/keys.php';
+require_once __DIR__ . '/../core/response.php';
+
+class DeepSeekService
+{
+    private static $baseUrl = 'https://api.deepseek.com/v1/chat/completions';
+
+    private static function getEnvTemperature(float $default = 0.7): float
+    {
+        $keys = require __DIR__ . '/../config/keys.php';
+        $raw = $keys['deepseek']['temperature'] ?? $_ENV['DEEPSEEK_TEMPERATURE'] ?? getenv('DEEPSEEK_TEMPERATURE');
+        $temp = is_numeric($raw) ? (float)$raw : $default;
+        return max(0.1, min(1.0, $temp));
+    }
+
+    // ─────────────────────────────────────────────────
+    // Core: send a chat completion request to DeepSeek
+    // ─────────────────────────────────────────────────
+    public static function chat(string $systemPrompt, string $userMessage, array $context = [], array $options = []): array
+    {
+        try {
+            $keys        = require __DIR__ . '/../config/keys.php';
+            $config      = $keys['deepseek'];
+            $apiKey      = $config['api_key'] ?? '';
+            $model       = $config['model'] ?? 'deepseek-chat';
+            $maxTokens   = isset($options['max_tokens']) ? (int)$options['max_tokens'] : ($config['max_tokens'] ?? 2048);
+            $temperature = isset($options['temperature']) ? (float)$options['temperature'] : ($config['temperature'] ?? 0.7);
+            $timeout     = isset($options['timeout']) ? (int)$options['timeout'] : 30;
+            $jsonMode    = !empty($options['json_mode']);
+
+            if (empty($apiKey)) {
+                error_log('DeepSeekService::chat - DEEPSEEK_API_KEY is not set');
+                return ['success' => false, 'error' => 'AI service not configured'];
+            }
+
+            // Build messages array
+            $messages = [
+                ['role' => 'system', 'content' => $systemPrompt],
+            ];
+
+            // Inject additional context messages if provided
+            foreach ($context as $ctx) {
+                $messages[] = [
+                    'role'    => $ctx['role'] ?? 'user',
+                    'content' => $ctx['content'] ?? '',
+                ];
+            }
+
+            $messages[] = ['role' => 'user', 'content' => $userMessage];
+
+            $payloadArr = [
+                'model'       => $model,
+                'messages'    => $messages,
+                'max_tokens'  => $maxTokens,
+                'temperature' => $temperature,
+                'stream'      => false,
+            ];
+            if ($jsonMode) {
+                $payloadArr['response_format'] = ['type' => 'json_object'];
+            }
+            $payload = json_encode($payloadArr);
+
+            $ch = curl_init(self::$baseUrl);
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_POST           => true,
+                CURLOPT_POSTFIELDS     => $payload,
+                CURLOPT_CONNECTTIMEOUT => 8,
+                CURLOPT_TIMEOUT        => $timeout,
+                CURLOPT_HTTPHEADER     => [
+                    'Content-Type: application/json',
+                    'Authorization: Bearer ' . $apiKey,
+                ],
+            ]);
+
+            $raw      = curl_exec($ch);
+            $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $curlErr  = curl_error($ch);
+            curl_close($ch);
+
+            if ($curlErr) {
+                error_log("DeepSeekService::chat - cURL error: $curlErr");
+                return ['success' => false, 'error' => 'Connection error'];
+            }
+
+            if ($httpCode !== 200) {
+                error_log("DeepSeekService::chat - HTTP $httpCode: $raw");
+                return ['success' => false, 'error' => "AI service returned HTTP $httpCode"];
+            }
+
+            $data = json_decode($raw, true);
+            if (!isset($data['choices'][0]['message']['content'])) {
+                error_log("DeepSeekService::chat - Unexpected response: $raw");
+                return ['success' => false, 'error' => 'Unexpected AI response format'];
+            }
+
+            return [
+                'success' => true,
+                'content' => $data['choices'][0]['message']['content'],
+                'usage'   => $data['usage'] ?? [],
+            ];
+        } catch (Exception $e) {
+            error_log("DeepSeekService::chat - Exception: " . $e->getMessage());
+            return ['success' => false, 'error' => $e->getMessage()];
+        }
+    }
+
+    // ─────────────────────────────────────────────────
+    // Enrich a trade suggestion with AI analysis
+    // Returns: explanation, confidence (1-10), risk_assessment, suggested_sl, suggested_tp
+    // ─────────────────────────────────────────────────
+    public static function enrichTradeSuggestion(array $suggestion): array
+    {
+        $pair      = $suggestion['pair'] ?? 'Unknown';
+        $direction = strtoupper($suggestion['direction'] ?? 'BUY');
+        $entryPrice = $suggestion['entry_price'] ?? null;
+        $stopLoss   = $suggestion['stop_loss'] ?? 'not set';
+        $takeProfit = $suggestion['take_profit'] ?? 'not set';
+        $adminNote  = $suggestion['admin_note'] ?? '';
+        $orderType  = $suggestion['order_type'] ?? 'market';
+
+        // Load the current pair price
+        require_once __DIR__ . '/ProfitCalculationService.php';
+        $currentPrice = ProfitCalculationService::getCurrentPairPrice($pair);
+        $currentPriceDisplay = ($currentPrice !== null) ? $currentPrice : 'Unavailable';
+
+        // Determine if entry price needs to default to market price
+        $entryPriceDisplay = $entryPrice;
+        if ($entryPriceDisplay === null || $entryPriceDisplay === '' || floatval($entryPriceDisplay) === 0.0) {
+            if ($currentPrice !== null) {
+                $entryPriceDisplay = $currentPrice . ' (Current Market Price)';
+            } else {
+                $entryPriceDisplay = 'market price';
+            }
+        }
+
+        $systemPrompt = <<<PROMPT
+You are a professional trading analyst providing advice to retail traders on a trading platform.
+Your role is to analyze trade suggestions from financial advisors and present them in a clear, confidence-inspiring way.
+Always respond with valid JSON only — no markdown, no explanations outside the JSON.
+PROMPT;
+
+        $userMessage = <<<MSG
+Analyze the following trade suggestion and return a JSON object with these exact keys:
+
+{
+  "explanation": "2-3 sentences in plain English explaining why this trade makes sense. Mention key market dynamics.",
+  "confidence": <integer 1-10>,
+  "risk_assessment": "<one of: conservative, moderate, aggressive>",
+  "key_levels": "Brief note on important price levels to watch (1 sentence)",
+  "suggested_sl": "<suggested stop loss price as string, or keep the provided one if sensible>",
+  "suggested_tp": "<suggested take profit price as string, or keep the provided one if sensible>"
+}
+
+Trade Suggestion:
+- Pair: {$pair}
+- Current Market Price: {$currentPriceDisplay}
+- Direction: {$direction}
+- Order Type: {$orderType}
+- Entry Price: {$entryPriceDisplay}
+- Stop Loss: {$stopLoss}
+- Take Profit: {$takeProfit}
+- Advisor Note: {$adminNote}
+
+Return ONLY the JSON object. No extra text.
+MSG;
+
+        $result = self::chat($systemPrompt, $userMessage);
+
+        if (!$result['success']) {
+            return [
+                'success'          => false,
+                'error'            => $result['error'],
+                // Sensible fallback so the suggestion can still be pushed
+                'explanation'      => "This {$direction} position on {$pair} has been recommended by your advisor. Please review the entry and risk parameters carefully.",
+                'confidence'       => 7,
+                'risk_assessment'  => 'moderate',
+                'key_levels'       => 'Monitor entry and stop levels closely.',
+                'suggested_sl'     => $stopLoss,
+                'suggested_tp'     => $takeProfit,
+            ];
+        }
+
+        // Strip possible markdown fences from the response
+        $content = trim($result['content']);
+        $content = preg_replace('/^```json\s*/i', '', $content);
+        $content = preg_replace('/\s*```$/', '', $content);
+
+        $parsed = json_decode($content, true);
+
+        if (!$parsed || !isset($parsed['explanation'])) {
+            error_log("DeepSeekService::enrichTradeSuggestion - Could not parse JSON: $content");
+            return [
+                'success'         => false,
+                'error'           => 'Could not parse AI response',
+                'explanation'     => "This {$direction} position on {$pair} has been recommended by your advisor.",
+                'confidence'      => 7,
+                'risk_assessment' => 'moderate',
+                'key_levels'      => '',
+                'suggested_sl'    => $stopLoss,
+                'suggested_tp'    => $takeProfit,
+            ];
+        }
+
+        return array_merge($parsed, ['success' => true]);
+    }
+
+    // ─────────────────────────────────────────────────
+    // Generate market sentiment for a pair
+    // Returns: sentiment (bullish/bearish/neutral), summary, score (1-10)
+    // ─────────────────────────────────────────────────
+    public static function analyzeMarketSentiment(string $pair): array
+    {
+        $systemPrompt = <<<PROMPT
+You are a concise market analyst for a trading platform. 
+Respond with valid JSON only — no markdown, no explanations outside the JSON.
+PROMPT;
+
+        $userMessage = <<<MSG
+Provide a brief market sentiment analysis for {$pair} based on general market knowledge.
+
+Return this JSON:
+{
+  "sentiment": "<one of: bullish, bearish, neutral>",
+  "score": <integer 1-10 where 1=very bearish, 5=neutral, 10=very bullish>,
+  "summary": "1-2 sentence natural language market mood summary for a retail trader",
+  "signal": "<one of: strong_buy, buy, hold, sell, strong_sell>"
+}
+
+Return ONLY the JSON object.
+MSG;
+
+        $result = self::chat($systemPrompt, $userMessage);
+
+        if (!$result['success']) {
+            return [
+                'success'   => false,
+                'error'     => $result['error'],
+                'sentiment' => 'neutral',
+                'score'     => 5,
+                'summary'   => "Market conditions for {$pair} are currently being analyzed.",
+                'signal'    => 'hold',
+            ];
+        }
+
+        $content = trim($result['content']);
+        $content = preg_replace('/^```json\s*/i', '', $content);
+        $content = preg_replace('/\s*```$/', '', $content);
+
+        $parsed = json_decode($content, true);
+
+        if (!$parsed || !isset($parsed['sentiment'])) {
+            return [
+                'success'   => false,
+                'error'     => 'Could not parse sentiment response',
+                'sentiment' => 'neutral',
+                'score'     => 5,
+                'summary'   => "Market sentiment data is currently unavailable.",
+                'signal'    => 'hold',
+            ];
+        }
+
+        return array_merge($parsed, ['success' => true]);
+    }
+
+    // ─────────────────────────────────────────────────
+    // Generate rich CRM Live Chat Co-Pilot commentary & smart replies
+    // ─────────────────────────────────────────────────
+    public static function generateChatCopilot(
+        array $chatHistory,
+        array $clientContext,
+        array $persona,
+        string $latestPage = 'Dashboard Home',
+        string $latestAction = 'None',
+        array $latestDetails = []
+    ): array {
+        $personaName = $persona['name'] ?? 'Sarah';
+        $personaRole = $persona['role'] ?? 'Financial Advisor';
+        $temperature = self::getEnvTemperature(0.7);
+        $platformName = 'Traditi';
+        $cfdsEnabled = false;
+
+        try {
+            require_once __DIR__ . '/../config/db.php';
+            $dbConn = Database::ensureConnection();
+            $pRes = @$dbConn->query("SELECT `key`, `value` FROM platform WHERE `key` IN ('name', 'platform_name', 'cfds_enabled')");
+            if ($pRes) {
+                while ($row = $pRes->fetch_assoc()) {
+                    if (($row['key'] === 'platform_name' || $row['key'] === 'name') && !empty($row['value'])) {
+                        $platformName = trim((string)$row['value']);
+                    } elseif ($row['key'] === 'cfds_enabled') {
+                        $rawCfds = strtolower(trim((string)$row['value']));
+                        $cfdsEnabled = in_array($rawCfds, ['1', 'true', 'yes', 'on'], true);
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            // Keep safe defaults
+        }
+
+        $chatLines = [];
+        foreach (array_slice($chatHistory, -14) as $msg) {
+            $who = ($msg['sender'] ?? 'user') === 'user' ? 'Client' : "Advisor ({$personaName})";
+            $chatLines[] = "{$who}: " . trim((string)($msg['message'] ?? ''));
+        }
+        $chatTranscript = !empty($chatLines) ? implode("\n", $chatLines) : '(No messages yet in this active session)';
+
+        $clientSummaryParts = [];
+        if (!empty($clientContext['name'])) {
+            $clientSummaryParts[] = "Name: {$clientContext['name']}";
+        }
+        if (!empty($clientContext['country'])) {
+            $clientSummaryParts[] = "Country: {$clientContext['country']}";
+        }
+        if (isset($clientContext['wallet_balance'])) {
+            $clientSummaryParts[] = "Main Wallet: $" . number_format((float)$clientContext['wallet_balance'], 2);
+        }
+        if ($cfdsEnabled && isset($clientContext['cfd_balance'])) {
+            $clientSummaryParts[] = "CFDs Real Balance: $" . number_format((float)$clientContext['cfd_balance'], 2);
+        }
+        if (isset($clientContext['options_balance'])) {
+            $clientSummaryParts[] = "Options Real Balance: $" . number_format((float)$clientContext['options_balance'], 2);
+        }
+        if (!empty($clientContext['active_plan'])) {
+            $clientSummaryParts[] = "Active Plan: {$clientContext['active_plan']}";
+        }
+        if (!empty($clientContext['automation_status']) && $clientContext['automation_status'] !== 'none') {
+            $sym = !empty($clientContext['automation_symbol']) ? " ({$clientContext['automation_symbol']})" : '';
+            $clientSummaryParts[] = "Automation Bot: {$clientContext['automation_status']}{$sym}";
+        }
+        $clientSummaryParts[] = "KYC: " . ($clientContext['kyc_status'] ?? 'unknown')
+            . " (POI: " . ($clientContext['poi_status'] ?? 'none')
+            . ", POA: " . ($clientContext['poa_status'] ?? 'none') . ")";
+        if (!empty($clientContext['pending_deposits'])) {
+            $clientSummaryParts[] = "Pending Deposits: " . (int)$clientContext['pending_deposits'];
+        }
+        if (!empty($clientContext['pending_withdrawals'])) {
+            $clientSummaryParts[] = "Pending Withdrawals: " . (int)$clientContext['pending_withdrawals'];
+        }
+        $clientProfileText = implode(" | ", $clientSummaryParts);
+
+        $detailsText = !empty($latestDetails) ? json_encode($latestDetails, JSON_UNESCAPED_SLASHES) : '{}';
+        $offeringsDesc = $cfdsEnabled
+            ? 'CFDs, Options, Automated Trading Plans, Wallets, and KYC verification'
+            : 'Options, Automated Trading Plans, Wallets, and KYC verification (CFDs are NOT offered on this platform)';
+
+        $systemPrompt = <<<PROMPT
+You are the real-time CRM Live Support Co-Pilot for {$platformName} (a trading brokerage offering {$offeringsDesc}).
+The human advisor is currently responding as "{$personaName}" ({$personaRole}).
+Analyze the active support conversation, the client's account snapshot, and the client's live platform activity to help the advisor reply quickly, accurately, and empathetically in character as {$personaName}.
+Never invent fabricated balances or promise guaranteed profits.
+Respond with valid JSON ONLY matching this schema:
+{
+  "commentary": "1-3 concise sentences advising the agent on what the client needs and what to check or say next.",
+  "sentiment": "positive|neutral|frustrated|urgent",
+  "intent": "Short 2-5 word summary of client's goal",
+  "recommended_action": "Short concrete next step for the advisor",
+  "smart_replies": ["Reply option 1", "Reply option 2", "Reply option 3"]
+}
+PROMPT;
+
+        $userMessage = <<<MSG
+Client Account Snapshot:
+{$clientProfileText}
+
+Live User Activity:
+- Current Page: {$latestPage}
+- Latest Action: {$latestAction}
+- Action Details: {$detailsText}
+
+Recent Chat Transcript:
+{$chatTranscript}
+
+Generate concise advisor guidance and 3 natural, ready-to-send smart replies as valid JSON only.
+MSG;
+
+        $result = self::chat($systemPrompt, $userMessage, [], [
+            'temperature' => $temperature,
+            'max_tokens'  => 450,
+            'timeout'     => 20,
+            'json_mode'   => true,
+        ]);
+
+        if (!empty($result['success'])) {
+            $content = trim((string)$result['content']);
+            $content = preg_replace('/^```json\s*/i', '', $content);
+            $content = preg_replace('/\s*```$/', '', $content);
+            $parsed = json_decode($content, true);
+
+            if (is_array($parsed) && !empty($parsed['commentary'])) {
+                $allowedSentiments = ['positive', 'neutral', 'frustrated', 'urgent'];
+                $sentiment = strtolower(trim((string)($parsed['sentiment'] ?? 'neutral')));
+                if (!in_array($sentiment, $allowedSentiments, true)) {
+                    $sentiment = 'neutral';
+                }
+
+                $replies = [];
+                if (!empty($parsed['smart_replies']) && is_array($parsed['smart_replies'])) {
+                    foreach ($parsed['smart_replies'] as $reply) {
+                        $cleanReply = trim((string)$reply);
+                        if ($cleanReply !== '') {
+                            $replies[] = $cleanReply;
+                        }
+                        if (count($replies) >= 3) break;
+                    }
+                }
+                if (empty($replies)) {
+                    $replies = self::buildCopilotFallback($chatHistory, $clientContext, $personaName, $latestPage)['smart_replies'];
+                }
+
+                return [
+                    'success'            => true,
+                    'fallback'           => false,
+                    'commentary'         => trim((string)$parsed['commentary']),
+                    'sentiment'          => $sentiment,
+                    'intent'             => trim((string)($parsed['intent'] ?? 'General Support')) ?: 'General Support',
+                    'recommended_action' => trim((string)($parsed['recommended_action'] ?? 'Assist client with their request')) ?: 'Assist client with their request',
+                    'smart_replies'      => $replies,
+                ];
+            }
+        }
+
+        return self::buildCopilotFallback($chatHistory, $clientContext, $personaName, $latestPage);
+    }
+
+    private static function buildCopilotFallback(
+        array $chatHistory,
+        array $clientContext,
+        string $personaName,
+        string $latestPage
+    ): array {
+        $lastClientMsg = '';
+        for ($i = count($chatHistory) - 1; $i >= 0; $i--) {
+            if (($chatHistory[$i]['sender'] ?? '') === 'user') {
+                $lastClientMsg = strtolower(trim((string)($chatHistory[$i]['message'] ?? '')));
+                break;
+            }
+        }
+
+        $firstName = trim(explode(' ', (string)($clientContext['name'] ?? ''))[0]);
+        $greetName = $firstName !== '' ? $firstName : 'there';
+
+        if (strpos($lastClientMsg, 'deposit') !== false || strpos($lastClientMsg, 'fund') !== false || strpos($lastClientMsg, 'payment') !== false) {
+            return [
+                'success'            => true,
+                'fallback'           => true,
+                'commentary'         => "Client is asking about funding/deposits while viewing {$latestPage}. Check their pending deposit queue and confirm the payment method or reference.",
+                'sentiment'          => 'neutral',
+                'intent'             => 'Deposit Assistance',
+                'recommended_action' => 'Check payments table for pending deposits',
+                'smart_replies'      => [
+                    "Hi {$greetName}, I'd be happy to check your deposit status right away. Could you share the payment method or amount you used?",
+                    "Let me review your latest deposit transaction on our end and confirm once it clears.",
+                    "If you completed a bank transfer, please allow a short processing window or let me verify your payment reference."
+                ],
+            ];
+        }
+
+        if (strpos($lastClientMsg, 'withdraw') !== false || strpos($lastClientMsg, 'payout') !== false) {
+            return [
+                'success'            => true,
+                'fallback'           => true,
+                'commentary'         => "Client is inquiring about withdrawals from {$latestPage}. Verify KYC status (" . ($clientContext['kyc_status'] ?? 'unknown') . ") and pending withdrawal requests.",
+                'sentiment'          => 'neutral',
+                'intent'             => 'Withdrawal Inquiry',
+                'recommended_action' => 'Verify KYC and pending withdrawals',
+                'smart_replies'      => [
+                    "Hi {$greetName}, let me check your withdrawal request and verification status for you right now.",
+                    "Could you confirm the withdrawal amount and destination method you submitted?",
+                    "Once KYC verification is complete, withdrawals are processed promptly according to your selected method."
+                ],
+            ];
+        }
+
+        if (strpos($lastClientMsg, 'kyc') !== false || strpos($lastClientMsg, 'verif') !== false || strpos($lastClientMsg, 'identity') !== false || strpos($lastClientMsg, 'document') !== false) {
+            $kyc = $clientContext['kyc_status'] ?? 'pending';
+            return [
+                'success'            => true,
+                'fallback'           => true,
+                'commentary'         => "Client needs help with identity/address verification (current KYC status: {$kyc}). Guide them to upload clear documents on Verify / Proof of Identity.",
+                'sentiment'          => 'neutral',
+                'intent'             => 'Verification Support',
+                'recommended_action' => 'Review POI/POA documents in admin',
+                'smart_replies'      => [
+                    "Hi {$greetName}, let's get your verification completed smoothly. Which step are you currently on?",
+                    "Please make sure all four corners of your ID document are clearly visible and glare-free before submitting.",
+                    "I can check your uploaded documents on our review queue right now—one moment please."
+                ],
+            ];
+        }
+
+        if (strpos($lastClientMsg, 'bot') !== false || strpos($lastClientMsg, 'automate') !== false || strpos($lastClientMsg, 'plan') !== false) {
+            return [
+                'success'            => true,
+                'fallback'           => true,
+                'commentary'         => "Client is asking about trading plans or automation while on {$latestPage}. Confirm their active plan and funded balance eligibility.",
+                'sentiment'          => 'neutral',
+                'intent'             => 'Plans & Automation Help',
+                'recommended_action' => 'Inspect active plan and bot status',
+                'smart_replies'      => [
+                    "Hi {$greetName}, I can walk you through your active plan and automation settings right away.",
+                    "To start or resume automation, ensure your plan is funded and your KYC requirements are met.",
+                    "Which market or plan would you like help configuring today?"
+                ],
+            ];
+        }
+
+        return [
+            'success'            => true,
+            'fallback'           => true,
+            'commentary'         => "Client is active on {$latestPage}. Acknowledge their message as {$personaName} and ask a clear clarifying question to resolve their request quickly.",
+            'sentiment'          => 'neutral',
+            'intent'             => 'General Account Support',
+            'recommended_action' => 'Clarify request and assist client',
+            'smart_replies'      => [
+                "Hello {$greetName}! This is {$personaName}. How can I help you with your account today?",
+                "Thanks for reaching out—could you share a few more details so I can assist you right away?",
+                "I'm checking your account details now and will update you shortly."
+            ],
+        ];
+    }
+
+    // ─────────────────────────────────────────────────
+    // Andy AI Customer Support & Navigation Engine
+    // ─────────────────────────────────────────────────
+    public static function generateAndyReply(
+        array $chatHistory,
+        array $userContext,
+        string $currentPage = 'Dashboard Home',
+        string $pagePurpose = '',
+        array $recentBreadcrumbs = [],
+        ?string $selectedTopic = null,
+        bool $isGuest = false,
+        array $guestDetails = [],
+        bool $hasAttachment = false
+    ): array {
+        require_once __DIR__ . '/AndyKnowledgeBase.php';
+
+        $temperature = self::getEnvTemperature(0.7);
+        $platformName = 'Traditi';
+        $cfdsEnabled = false;
+        try {
+            require_once __DIR__ . '/../config/db.php';
+            $dbConn = Database::ensureConnection();
+            $pRes = @$dbConn->query("SELECT `key`, `value` FROM platform WHERE `key` IN ('name', 'platform_name', 'cfds_enabled')");
+            if ($pRes) {
+                while ($row = $pRes->fetch_assoc()) {
+                    if (($row['key'] === 'platform_name' || $row['key'] === 'name') && !empty($row['value'])) {
+                        $platformName = trim((string)$row['value']);
+                    } elseif ($row['key'] === 'cfds_enabled') {
+                        $rawCfds = strtolower(trim((string)$row['value']));
+                        $cfdsEnabled = in_array($rawCfds, ['1', 'true', 'yes', 'on'], true);
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            // keep defaults
+        }
+
+        $allowedRoutes = AndyKnowledgeBase::getAllowedRoutes($isGuest, $cfdsEnabled);
+        $allowedRouteList = [];
+        foreach ($allowedRoutes as $slug => $desc) {
+            $allowedRouteList[] = "\"{$slug}\" ({$desc})";
+        }
+        $allowedRoutesStr = implode("\n", $allowedRouteList);
+
+        $knowledgeText = $isGuest
+            ? AndyKnowledgeBase::getPublicGuestKnowledge($platformName, $cfdsEnabled)
+            : AndyKnowledgeBase::getFullAppKnowledge($platformName, $userContext['plans'] ?? [], $cfdsEnabled);
+
+        $priorUserMsgCount = 0;
+        $transcriptLines = [];
+        foreach (array_slice($chatHistory, -16) as $m) {
+            $s = $m['sender'] ?? 'user';
+            if ($s === 'user') {
+                $priorUserMsgCount++;
+                $who = 'Client';
+            } elseif ($s === 'bot') {
+                $who = 'Andy (AI)';
+            } elseif ($s === 'admin') {
+                $who = 'Human Agent';
+            } else {
+                $who = 'System';
+            }
+            $transcriptLines[] = "{$who}: " . trim((string)($m['message'] ?? ''));
+        }
+        $transcriptText = implode("\n", $transcriptLines);
+
+        $latestUserMsg = '';
+        for ($i = count($chatHistory) - 1; $i >= 0; $i--) {
+            if (($chatHistory[$i]['sender'] ?? '') === 'user') {
+                $latestUserMsg = (string)($chatHistory[$i]['message'] ?? '');
+                break;
+            }
+        }
+
+        $diagnosticCard = !$isGuest
+            ? AndyKnowledgeBase::buildDiagnosticCard($userContext, ($selectedTopic ? $selectedTopic . ' ' : '') . $latestUserMsg, $cfdsEnabled)
+            : null;
+
+        $breadcrumbsStr = !empty($recentBreadcrumbs)
+            ? json_encode(array_slice($recentBreadcrumbs, -8), JSON_UNESCAPED_SLASHES)
+            : '[]';
+
+        $guestHasEmail = !empty($guestDetails['email']);
+        $showGuestPrompt = $isGuest && !$guestHasEmail && $priorUserMsgCount <= 1;
+
+        if ($isGuest) {
+            $guestName = trim((string)($guestDetails['name'] ?? ''));
+            $guestEmail = trim((string)($guestDetails['email'] ?? ''));
+            $contextJson = json_encode([
+                'mode'               => 'guest_logged_out',
+                'guest_name'         => $guestName !== '' ? $guestName : null,
+                'guest_email'        => $guestEmail !== '' ? $guestEmail : null,
+                'current_page'       => $currentPage,
+                'page_purpose'       => $pagePurpose,
+                'selected_topic'     => $selectedTopic,
+                'has_attachment'     => $hasAttachment,
+                'recent_breadcrumbs' => array_slice($recentBreadcrumbs, -6),
+            ], JSON_UNESCAPED_SLASHES);
+
+            $guestRules = $guestHasEmail
+                ? "The guest already submitted contact details ({$guestName} <{$guestEmail}>). If their question requires personal account review or live intervention, reassure them that a live specialist will contact them at {$guestEmail} and set escalation.should_escalate=true."
+                : "On their first message without logging in or submitting details, gently ask them to log in for tailored personal service or provide their contact details (clickable buttons/links are shown automatically in the UI), while still answering general login/registration/platform questions cleanly.";
+        } else {
+            // Trim verbose nested arrays cleanly while preserving all vital facts
+            $safeContext = $userContext;
+            unset($safeContext['plans']);
+            if (!$cfdsEnabled) {
+                unset($safeContext['cfd_balance']);
+            }
+            $contextJson = json_encode([
+                'mode'               => 'authenticated_user',
+                'current_page'       => $currentPage,
+                'page_purpose'       => $pagePurpose,
+                'selected_topic'     => $selectedTopic,
+                'has_attachment'     => $hasAttachment,
+                'recent_breadcrumbs' => array_slice($recentBreadcrumbs, -8),
+                'account_snapshot'   => $safeContext,
+            ], JSON_UNESCAPED_SLASHES);
+            $guestRules = "You have the user's real live database snapshot above. Use exact facts seamlessly (e.g., if they clicked/asked about Plans and have an active plan whose automation bot isn't started, ask if they need help with that plan or starting their Auto Bot).";
+        }
+
+        $topicInstruction = $selectedTopic
+            ? "The user JUST clicked the topic \"{$selectedTopic}\" while on \"{$currentPage}\". Immediately look closely at their live context around that topic and give a helpful, specific first response or tailored clarifying question."
+            : "Respond naturally and concisely to the client's latest message.";
+
+        $cfdStrictRule = $cfdsEnabled
+            ? "3. Do NOT promote CFDs as the primary product; answer CFD questions accurately while mentioning v2 Options Trading & Automated Plans where appropriate since CFDs are legacy v1 being phased out."
+            : "3. {$platformName} does NOT offer CFDs at all — CFDs trading does not exist on this platform. Never mention CFDs as an available feature or suggest any CFD route. If a user asks about CFDs, explicitly tell them CFDs do not exist on {$platformName} and guide them to Options Trading or Automated Plans instead.";
+
+        $systemPrompt = <<<PROMPT
+You are Andy, the expert AI Support Assistant for {$platformName} (a v2 trading, wallet, options, and automation platform).
+Your goal is to resolve user issues so intelligently, accurately, and warmly that users feel fully supported immediately, while knowing exactly when to escalate to a human specialist.
+
+{$knowledgeText}
+
+{$guestRules}
+{$topicInstruction}
+
+STRICT RULES:
+1. Never invent balances, transactions, KYC approvals, or unsupported features. If a user is logged out, never claim access to personal data.
+2. Only suggest navigation routes from the ALLOWLISTED ROUTES below. Up to 2 navigation buttons max in "actions".
+{$cfdStrictRule}
+4. Escalate (`"should_escalate": true`) ONLY when:
+   - The user explicitly asks for a human/live agent/specialist/admin, OR
+   - They report an unresolved deposit/withdrawal stuck issue, payment error, account compromise/ban, manual POI/POA override request, bug, or severe frustration, OR
+   - While logged out, they ask a significant account-specific question needing support follow-up (if they left an email, confirm a live assistant will email them; otherwise ask them to provide contact details or log in).
+5. Keep `"reply"` clear, concise (2-5 sentences or short bullet points), and actionable.
+
+ALLOWLISTED ROUTES:
+{$allowedRoutesStr}
+
+OUTPUT VALID JSON ONLY:
+{
+  "reply": "Clear helpful response text (plain text or lightweight **bold** only, no HTML tags).",
+  "actions": [
+    { "type": "navigate", "route": "exact-allowed-slug", "label": "Short Button Label" }
+  ],
+  "follow_up_chips": ["Short suggested next question 1", "Short suggested next question 2"],
+  "escalation": {
+    "should_escalate": false,
+    "priority": "normal|high|urgent",
+    "reason": "Short reason if escalated, else empty string",
+    "admin_summary": "Concise 1-2 sentence handoff summary for Admin CRM & support email if escalated"
+  }
+}
+PROMPT;
+
+        $userPrompt = <<<MSG
+CONTEXT SNAPSHOT:
+{$contextJson}
+
+RECENT BREADCRUMBS:
+{$breadcrumbsStr}
+
+CONVERSATION TRANSCRIPT:
+{$transcriptText}
+
+Respond as Andy with valid JSON ONLY.
+MSG;
+
+        $result = self::chat($systemPrompt, $userPrompt, [], [
+            'temperature' => $temperature,
+            'max_tokens'  => 650,
+            'timeout'     => 22,
+            'json_mode'   => true,
+        ]);
+
+        if (!empty($result['success'])) {
+            $content = trim((string)$result['content']);
+            $content = preg_replace('/^```json\s*/i', '', $content);
+            $content = preg_replace('/\s*```$/', '', $content);
+            $parsed = json_decode($content, true);
+
+            if (is_array($parsed) && !empty($parsed['reply'])) {
+                $cleanActions = [];
+                if (!empty($parsed['actions']) && is_array($parsed['actions'])) {
+                    foreach ($parsed['actions'] as $act) {
+                        $route = trim((string)($act['route'] ?? ''));
+                        if ($route !== '' && isset($allowedRoutes[$route])) {
+                            $cleanActions[] = [
+                                'type'  => 'navigate',
+                                'route' => $route,
+                                'label' => mb_substr(trim((string)($act['label'] ?? $allowedRoutes[$route])), 0, 48),
+                            ];
+                        }
+                        if (count($cleanActions) >= 2) break;
+                    }
+                }
+
+                $chips = [];
+                if (!empty($parsed['follow_up_chips']) && is_array($parsed['follow_up_chips'])) {
+                    foreach ($parsed['follow_up_chips'] as $ch) {
+                        $c = trim((string)$ch);
+                        if ($c !== '') {
+                            $chips[] = mb_substr($c, 0, 60);
+                        }
+                        if (count($chips) >= 3) break;
+                    }
+                }
+
+                $escRaw = is_array($parsed['escalation'] ?? null) ? $parsed['escalation'] : [];
+                $escPriority = strtolower(trim((string)($escRaw['priority'] ?? 'normal')));
+                if (!in_array($escPriority, ['normal', 'high', 'urgent'], true)) {
+                    $escPriority = 'normal';
+                }
+
+                return [
+                    'success'           => true,
+                    'fallback'          => false,
+                    'reply'             => trim((string)$parsed['reply']),
+                    'actions'           => $cleanActions,
+                    'follow_up_chips'   => $chips,
+                    'diagnostic_card'   => $diagnosticCard,
+                    'show_guest_prompt' => $showGuestPrompt,
+                    'escalation'        => [
+                        'should_escalate' => !empty($escRaw['should_escalate']),
+                        'priority'        => $escPriority,
+                        'reason'          => mb_substr(trim((string)($escRaw['reason'] ?? '')), 0, 115),
+                        'admin_summary'   => trim((string)($escRaw['admin_summary'] ?? '')),
+                    ],
+                ];
+            }
+        }
+
+        return self::buildAndyFallbackReply(
+            $chatHistory,
+            $userContext,
+            $currentPage,
+            $selectedTopic,
+            $isGuest,
+            $guestDetails,
+            $hasAttachment,
+            $diagnosticCard,
+            $showGuestPrompt,
+            $platformName,
+            $cfdsEnabled
+        );
+    }
+
+    private static function buildAndyFallbackReply(
+        array $chatHistory,
+        array $userContext,
+        string $currentPage,
+        ?string $selectedTopic,
+        bool $isGuest,
+        array $guestDetails,
+        bool $hasAttachment,
+        ?array $diagnosticCard,
+        bool $showGuestPrompt,
+        string $platformName,
+        bool $cfdsEnabled = false
+    ): array {
+        $latestMsg = '';
+        for ($i = count($chatHistory) - 1; $i >= 0; $i--) {
+            if (($chatHistory[$i]['sender'] ?? '') === 'user') {
+                $latestMsg = trim((string)($chatHistory[$i]['message'] ?? ''));
+                break;
+            }
+        }
+        $lower = strtolower(($selectedTopic ? $selectedTopic . ' ' : '') . $latestMsg);
+
+        // Explicit human escalation triggers
+        $wantsHuman = strpos($lower, 'human') !== false
+            || strpos($lower, 'live agent') !== false
+            || strpos($lower, 'real person') !== false
+            || strpos($lower, 'speak to admin') !== false
+            || strpos($lower, 'talk to support') !== false
+            || strpos($lower, 'specialist') !== false
+            || strpos($lower, 'stuck') !== false
+            || strpos($lower, 'dispute') !== false
+            || strpos($lower, 'fraud') !== false
+            || strpos($lower, 'locked out') !== false;
+
+        if ($isGuest) {
+            $guestEmail = trim((string)($guestDetails['email'] ?? ''));
+            if ($wantsHuman || strpos($lower, 'problem') !== false || strpos($lower, 'deposit') !== false || strpos($lower, 'withdraw') !== false) {
+                $msg = $guestEmail !== ''
+                    ? "This looks like something our specialist team should review personally. I've saved our conversation and notified a live assistant—they will contact you at {$guestEmail} shortly."
+                    : "For account-specific assistance, please log in or click **Provide contact details** in this chat to leave your email so a live specialist can contact you directly.";
+                return [
+                    'success'           => true,
+                    'fallback'          => true,
+                    'reply'             => $msg,
+                    'actions'           => [['type' => 'navigate', 'route' => 'login', 'label' => 'Log in to Account']],
+                    'follow_up_chips'   => ['How do I log in without password?', 'How do I create an account?'],
+                    'diagnostic_card'   => null,
+                    'show_guest_prompt' => $guestEmail === '',
+                    'escalation'        => [
+                        'should_escalate' => true,
+                        'priority'        => 'high',
+                        'reason'          => $guestEmail !== '' ? 'Guest support follow-up requested' : 'Guest requested specialist help',
+                        'admin_summary'   => "Guest on {$currentPage} asked: \"" . mb_substr($latestMsg, 0, 140) . "\".",
+                    ],
+                ];
+            }
+
+            if (strpos($lower, 'forgot') !== false || strpos($lower, 'password') !== false || strpos($lower, 'login') !== false || strpos($lower, 'log in') !== false || strpos($lower, 'otp') !== false || strpos($lower, 'passkey') !== false) {
+                return [
+                    'success'           => true,
+                    'fallback'          => true,
+                    'reply'             => "You can sign in by entering your email, then choosing **Password**, **\"Get a one-time code\"** (6-digit email OTP under *Try another verification method*), or **Passkey**.\nIf you forgot your password, log in with the **one-time email code** first and then update your password under Profile -> Change password.",
+                    'actions'           => [['type' => 'navigate', 'route' => 'login', 'label' => 'Go to Login']],
+                    'follow_up_chips'   => ['How do I register?', 'Tell me about Plans & Automation'],
+                    'diagnostic_card'   => null,
+                    'show_guest_prompt' => $showGuestPrompt,
+                    'escalation'        => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
+                ];
+            }
+
+            if (strpos($lower, 'register') !== false || strpos($lower, 'sign up') !== false || strpos($lower, 'create account') !== false) {
+                return [
+                    'success'           => true,
+                    'fallback'          => true,
+                    'reply'             => "Creating your {$platformName} account takes under a minute: select your **Country/Region**, enter your **Email** (or use Google/Apple/Facebook), confirm the **6-digit email verification code**, and set your password.",
+                    'actions'           => [['type' => 'navigate', 'route' => 'register', 'label' => 'Create Account']],
+                    'follow_up_chips'   => ['What trading options & plans exist?', 'How do I log in?'],
+                    'diagnostic_card'   => null,
+                    'show_guest_prompt' => $showGuestPrompt,
+                    'escalation'        => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
+                ];
+            }
+
+            if (strpos($lower, 'plan') !== false || strpos($lower, 'bot') !== false || strpos($lower, 'platform') !== false || strpos($lower, 'about') !== false || strpos($lower, 'trade') !== false) {
+                return [
+                    'success'           => true,
+                    'fallback'          => true,
+                    'reply'             => "{$platformName} v2 combines a **Unified USD Wallet** (USD & 12 cryptocurrencies), live **Rise/Fall Options Trading** across Volatility Indices, Forex, Stock Indices & Metals, and **Automated Trading Plans** (Basic, Premium & VIP) powered by AI bot trading.",
+                    'actions'           => [
+                        ['type' => 'navigate', 'route' => 'register', 'label' => 'Open Free Account'],
+                        ['type' => 'navigate', 'route' => 'login', 'label' => 'Log In'],
+                    ],
+                    'follow_up_chips'   => ['How does login OTP work?', 'Provide contact details'],
+                    'diagnostic_card'   => null,
+                    'show_guest_prompt' => $showGuestPrompt,
+                    'escalation'        => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
+                ];
+            }
+
+            return [
+                'success'           => true,
+                'fallback'          => true,
+                'reply'             => $showGuestPrompt
+                    ? "Hi! I'm Andy, your {$platformName} assistant. Please **log in** for personalized account help or **provide your contact details** if you'd like our team to reach you—meanwhile, ask me anything about logging in, signing up, or how {$platformName} works!"
+                    : "Thanks for your question! Feel free to ask about signing in, creating an account, or {$platformName} features—or if you need personal account follow-up, let me know and a live specialist can email you.",
+                'actions'           => [['type' => 'navigate', 'route' => 'login', 'label' => 'Log In']],
+                'follow_up_chips'   => ['Forgot password / Email OTP', 'How to Register', 'Talk to a specialist'],
+                'diagnostic_card'   => null,
+                'show_guest_prompt' => $showGuestPrompt,
+                'escalation'        => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
+            ];
+        }
+
+        // Logged-in user context-rich fallback responses
+        $firstName = trim(explode(' ', (string)($userContext['name'] ?? ''))[0]);
+        $greet = $firstName !== '' ? $firstName : 'there';
+
+        if ($wantsHuman) {
+            return [
+                'success'         => true,
+                'fallback'        => true,
+                'reply'           => "I've alerted a human support specialist and sent them our chat history along with your account context so you won't need to repeat anything. Someone will join this chat shortly!",
+                'actions'         => [],
+                'follow_up_chips' => ['Check my withdrawal readiness', 'Review my KYC status'],
+                'diagnostic_card' => $diagnosticCard,
+                'escalation'      => [
+                    'should_escalate' => true,
+                    'priority'        => 'high',
+                    'reason'          => 'User requested human specialist / urgent issue',
+                    'admin_summary'   => "Client {$greet} on {$currentPage} requested human assistance: \"" . mb_substr($latestMsg, 0, 140) . "\".",
+                ],
+            ];
+        }
+
+        if ($hasAttachment) {
+            return [
+                'success'         => true,
+                'fallback'        => true,
+                'reply'           => "Thanks {$greet}, I received your attachment! If this is a payment receipt or verification screenshot that needs manual review, I can connect our support team right away—or let me know what you'd like checked.",
+                'actions'         => [['type' => 'navigate', 'route' => 'portfolio', 'label' => 'View Wallet & Activity']],
+                'follow_up_chips' => ['Talk to a human agent', 'Check my deposit status'],
+                'diagnostic_card' => $diagnosticCard,
+                'escalation'      => [
+                    'should_escalate' => strpos($lower, 'proof') !== false || strpos($lower, 'error') !== false || strpos($lower, 'receipt') !== false,
+                    'priority'        => 'normal',
+                    'reason'          => 'User uploaded file attachment in support chat',
+                    'admin_summary'   => "Client {$greet} uploaded an attachment while on {$currentPage}.",
+                ],
+            ];
+        }
+
+        if (strpos($lower, 'plan') !== false || strpos($lower, 'bot') !== false || strpos($lower, 'automate') !== false) {
+            $activePlan = $userContext['active_plan_detail'] ?? null;
+            $expiredPlan = $userContext['expired_plan_detail'] ?? null;
+            $autoStatus = $userContext['automation_status'] ?? 'none';
+
+            if ($activePlan) {
+                $pSlug = strtolower((string)$activePlan['plan_slug']);
+                $pName = ucfirst($pSlug);
+                if ($autoStatus === 'none' || $autoStatus === 'stopped') {
+                    return [
+                        'success'         => true,
+                        'fallback'        => true,
+                        'reply'           => "Hi {$greet}! I see you have an active **{$pName} Plan** (\$" . number_format((float)$activePlan['balance'], 2) . "), and your **Automation Bot isn't running yet**. Do you need help with your {$pName} plan or starting your Auto Bot? (Remember to switch your Options account selector to your **Plan account** before clicking Run.)",
+                        'actions'         => [
+                            ['type' => 'navigate', 'route' => 'automate', 'label' => 'Open Auto Bot'],
+                            ['type' => 'navigate', 'route' => "{$pSlug}-plan", 'label' => "View {$pName} Plan"],
+                        ],
+                        'follow_up_chips' => ['How do I start the Auto Bot?', 'How do I top up my plan?'],
+                        'diagnostic_card' => $diagnosticCard,
+                        'escalation'      => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
+                    ];
+                }
+                return [
+                    'success'         => true,
+                    'fallback'        => true,
+                    'reply'           => "Hi {$greet}! Your **{$pName} Plan** (\$" . number_format((float)$activePlan['balance'], 2) . ") currently has automation **{$autoStatus}**" . (!empty($userContext['automation_symbol']) ? " on **{$userContext['automation_symbol']}**" : "") . ". You can Pause, Resume, Stop, or check your profit inside Automate or Reports.",
+                    'actions'         => [
+                        ['type' => 'navigate', 'route' => 'automate', 'label' => 'Manage Auto Bot'],
+                        ['type' => 'navigate', 'route' => 'reports?tab=profit', 'label' => 'View Profit Table'],
+                    ],
+                    'follow_up_chips' => ['Explain max stake limits', 'Can I withdraw active plan funds?'],
+                    'diagnostic_card' => $diagnosticCard,
+                    'escalation'      => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
+                ];
+            }
+
+            if ($expiredPlan && (float)$expiredPlan['balance'] > 0) {
+                $expName = ucfirst((string)$expiredPlan['plan_slug']);
+                return [
+                    'success'         => true,
+                    'fallback'        => true,
+                    'reply'           => "Your previous **{$expName} Plan** has expired with **\$" . number_format((float)$expiredPlan['balance'], 2) . "** ready to withdraw. Transfer that full balance back to your Central Wallet first, and then you can activate a new plan.",
+                    'actions'         => [['type' => 'navigate', 'route' => 'transfer', 'label' => 'Transfer Out Plan Balance']],
+                    'follow_up_chips' => ['Compare Basic, Premium & VIP', 'Take me to Withdrawals'],
+                    'diagnostic_card' => $diagnosticCard,
+                    'escalation'      => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
+                ];
+            }
+
+            return [
+                'success'         => true,
+                'fallback'        => true,
+                'reply'           => "We offer **Free** (manual trading only), **Basic** (\$200 min, \$100 bot stake cap), **Premium** (\$3,000 min, \$1,000 cap, Auto risk thresholds), and **VIP** (\$10,000 min, \$5,000 cap). To activate a plan, transfer at least the plan minimum from your Central Wallet (your Wallet currently holds **\$" . number_format((float)($userContext['wallet_balance'] ?? 0), 2) . "**).",
+                'actions'         => [
+                    ['type' => 'navigate', 'route' => 'basic-plan', 'label' => 'Explore Basic Plan'],
+                    ['type' => 'navigate', 'route' => 'premium-plan', 'label' => 'Explore Premium Plan'],
+                ],
+                'follow_up_chips' => ['How does the Auto Bot trade?', 'Deposit to Central Wallet'],
+                'diagnostic_card' => $diagnosticCard,
+                'escalation'      => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
+            ];
+        }
+
+        if (strpos($lower, 'withdraw') !== false || strpos($lower, 'payout') !== false) {
+            $wallet = (float)($userContext['wallet_balance'] ?? 0);
+            $emptySourceHint = $cfdsEnabled ? "Options, CFDs, or an expired Plan" : "Options or an expired Plan";
+            $reply = $wallet <= 0
+                ? "Withdrawals only pull from your **Central USD Wallet**, which is currently **\$0.00**. If your funds are inside {$emptySourceHint}, transfer them back to Wallet first before requesting a USD or Crypto withdrawal."
+                : "Your Central USD Wallet has **\$" . number_format($wallet, 2) . "** available. Withdrawals via USD methods or Crypto require admin review after submission—check your readiness summary below and proceed whenever you're ready.";
+            return [
+                'success'         => true,
+                'fallback'        => true,
+                'reply'           => $reply,
+                'actions'         => [
+                    ['type' => 'navigate', 'route' => $wallet <= 0 ? 'transfer' : 'withdraw-usd', 'label' => $wallet <= 0 ? 'Transfer to Wallet' : 'Withdraw USD'],
+                    ['type' => 'navigate', 'route' => 'select-crypto?action=withdraw', 'label' => 'Withdraw Crypto'],
+                ],
+                'follow_up_chips' => ['Check my KYC status', 'Talk to a human agent'],
+                'diagnostic_card' => $diagnosticCard,
+                'escalation'      => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
+            ];
+        }
+
+        if (strpos($lower, 'kyc') !== false || strpos($lower, 'verif') !== false || strpos($lower, 'poi') !== false || strpos($lower, 'poa') !== false || strpos($lower, 'tax') !== false) {
+            $basicDone = !empty($userContext['basic_kyc_completed']);
+            $reply = !$basicDone
+                ? "Your **Basic KYC** isn't completed yet—Verification (POI/POA) and Financial Assessment in Profile stay hidden until Basic KYC is finished. Click below to finish the quick onboarding steps!"
+                : "Here is your live verification checklist. Note that **Proof of Identity (POI)** uses Passport, Driver's Licence, or NIN Slip via camera capture, while **Proof of Address (POA)** in Profile uses your GPS location.";
+            return [
+                'success'         => true,
+                'fallback'        => true,
+                'reply'           => $reply,
+                'actions'         => [
+                    ['type' => 'navigate', 'route' => !$basicDone ? 'kyc' : 'proof-of-identity', 'label' => !$basicDone ? 'Complete Basic KYC' : 'Open Proof of Identity'],
+                    ['type' => 'navigate', 'route' => 'proof-of-address', 'label' => 'Proof of Address'],
+                ],
+                'follow_up_chips' => ['Why are my personal details locked?', 'Talk to a human agent'],
+                'diagnostic_card' => $diagnosticCard,
+                'escalation'      => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
+            ];
+        }
+
+        if (strpos($lower, 'deposit') !== false || strpos($lower, 'fund') !== false || strpos($lower, 'crypto') !== false) {
+            $pendDep = (int)($userContext['pending_deposits'] ?? 0);
+            $extra = $pendDep > 0 ? " (Note: you currently have **{$pendDep} pending deposit(s)** awaiting confirmation/review.)" : "";
+            return [
+                'success'         => true,
+                'fallback'        => true,
+                'reply'           => "All deposits credit your **Central USD Wallet** first{$extra}. You can fund via **USD methods** (Bank Transfer with receipt upload, Cards, PayPal, UPI, Skrill, Neteller, etc.) or **12 Cryptocurrencies** including multi-network USDT/USDC. Once credited, use **Transfer** to allocate funds into Options or a Plan.",
+                'actions'         => [
+                    ['type' => 'navigate', 'route' => 'deposit-usd', 'label' => 'Deposit USD'],
+                    ['type' => 'navigate', 'route' => 'select-crypto?action=deposit', 'label' => 'Deposit Crypto'],
+                ],
+                'follow_up_chips' => ['How do I transfer to a Plan?', 'My deposit is still pending'],
+                'diagnostic_card' => null,
+                'escalation'      => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
+            ];
+        }
+
+        if (strpos($lower, 'cfd') !== false) {
+            if (!$cfdsEnabled) {
+                return [
+                    'success'         => true,
+                    'fallback'        => true,
+                    'reply'           => "{$platformName} does not offer CFDs trading—that feature does not exist on this platform. You can trade **Rise/Fall Options** across Volatility Indices, Forex, Stock Indices, and Commodities, or explore **Automated Trading Plans** instead.",
+                    'actions'         => [
+                        ['type' => 'navigate', 'route' => 'options-trade', 'label' => 'Explore Options Trading'],
+                        ['type' => 'navigate', 'route' => 'basic-plan', 'label' => 'Explore Automation Plans'],
+                    ],
+                    'follow_up_chips' => ['How does Options Trading work?', 'Show Automation Plans'],
+                    'diagnostic_card' => null,
+                    'escalation'      => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
+                ];
+            }
+            return [
+                'success'         => true,
+                'fallback'        => true,
+                'reply'           => "Your **CFDs | Standard** balance is **\$" . number_format((float)($userContext['cfd_balance'] ?? 0), 2) . "** (accessible under CFDs -> Legacy Terminal). Heads up: CFDs are a legacy v1 feature being phased out in upcoming v2 releases, so we recommend exploring **Options Trading** and **Automated Plans** for faster execution, modern charting, and AI automation.",
+                'actions'         => [
+                    ['type' => 'navigate', 'route' => 'options-trade', 'label' => 'Try V2 Options Terminal'],
+                    ['type' => 'navigate', 'route' => 'transfer', 'label' => 'Transfer CFD Funds'],
+                ],
+                'follow_up_chips' => ['Compare Options vs CFDs', 'Show Automation Plans'],
+                'diagnostic_card' => null,
+                'escalation'      => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
+            ];
+        }
+
+        if (strpos($lower, 'option') !== false || strpos($lower, 'trade') !== false || strpos($lower, 'market') !== false || strpos($lower, 'equal') !== false) {
+            return [
+                'success'         => true,
+                'fallback'        => true,
+                'reply'           => "In **Options Trading**, you trade **Rise / Fall** contracts across Volatility Indices, Forex Baskets, Forex Majors/Minors, Stock Indices, and Metals using ticks, seconds, minutes, or hours—with **Early Sell** supported before expiry. Note **Allow equals** works on Volatility & Forex markets (disabled on Stock Indices, Commodities, and Auto Bot mode).",
+                'actions'         => [
+                    ['type' => 'navigate', 'route' => 'options-trade', 'label' => 'Open Options Terminal'],
+                    ['type' => 'navigate', 'route' => 'reports?tab=statement', 'label' => 'View Trade Statement'],
+                ],
+                'follow_up_chips' => ['Switch between Demo & Real', 'How does Auto Bot work?'],
+                'diagnostic_card' => null,
+                'escalation'      => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
+            ];
+        }
+
+        if (strpos($lower, 'transfer') !== false || strpos($lower, 'wallet') !== false || strpos($lower, 'balance') !== false) {
+            $balReply = $cfdsEnabled
+                ? "Hi {$greet}! Your **Central Wallet** holds **\$" . number_format((float)($userContext['wallet_balance'] ?? 0), 2) . "**, **Options Real** holds **\$" . number_format((float)($userContext['options_balance'] ?? 0), 2) . "**, and **CFDs Real** holds **\$" . number_format((float)($userContext['cfd_balance'] ?? 0), 2) . "**. You can move money cleanly between Wallet, Options, CFDs, and Plans via Internal Transfer."
+                : "Hi {$greet}! Your **Central Wallet** holds **\$" . number_format((float)($userContext['wallet_balance'] ?? 0), 2) . "** and **Options Real** holds **\$" . number_format((float)($userContext['options_balance'] ?? 0), 2) . "**. You can move money cleanly between Wallet, Options, and Plans via Internal Transfer.";
+            return [
+                'success'         => true,
+                'fallback'        => true,
+                'reply'           => $balReply,
+                'actions'         => [
+                    ['type' => 'navigate', 'route' => 'transfer', 'label' => 'Open Transfer'],
+                    ['type' => 'navigate', 'route' => 'portfolio', 'label' => 'Open Portfolio'],
+                ],
+                'follow_up_chips' => ['Why is a Plan balance locked?', 'How do I withdraw?'],
+                'diagnostic_card' => null,
+                'escalation'      => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
+            ];
+        }
+
+        return [
+            'success'         => true,
+            'fallback'        => true,
+            'reply'           => "Hi {$greet}! I'm Andy, your {$platformName} v2 AI assistant. I see you're currently on **{$currentPage}**. Ask me anything about Deposits, Withdrawals, KYC verification, Options Trading, or Automated Plans—or let me know if you need a human specialist.",
+            'actions'         => [],
+            'follow_up_chips' => ['Check my KYC status', "Why can't I withdraw?", 'Explore Plans & Auto Bot', 'Talk to a human agent'],
+            'diagnostic_card' => null,
+            'escalation'      => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
+        ];
+    }
+}
+?>

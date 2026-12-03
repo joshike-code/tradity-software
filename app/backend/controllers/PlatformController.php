@@ -33,6 +33,30 @@ class PlatformController {
 
         // Get allowed keys from DB
         $allowedKeys = array_keys(PlatformService::fetchAllSettings());
+        foreach (['crypto_payment_system', 'andy_ai_enabled', 'andy_guest_enabled', 'andy_nudges_enabled', 'cfds_enabled'] as $extraKey) {
+            if (!in_array($extraKey, $allowedKeys, true)) {
+                $allowedKeys[] = $extraKey;
+            }
+        }
+
+        if (isset($input['crypto_payment_system']) && !in_array($input['crypto_payment_system'], ['manual', 'paymento'], true)) {
+            Response::error('Invalid crypto payment system. Allowed: manual, paymento.', 422);
+        }
+
+        if (isset($input['cfds_enabled'])) {
+            if (is_bool($input['cfds_enabled'])) {
+                $input['cfds_enabled'] = $input['cfds_enabled'] ? '1' : '0';
+            } else {
+                $rawCfds = strtolower(trim((string)$input['cfds_enabled']));
+                if (in_array($rawCfds, ['1', 'true', 'yes', 'on'], true)) {
+                    $input['cfds_enabled'] = '1';
+                } elseif (in_array($rawCfds, ['0', 'false', 'no', 'off'], true)) {
+                    $input['cfds_enabled'] = '0';
+                } else {
+                    Response::error('Invalid cfds_enabled value. Allowed: 0 or 1.', 422);
+                }
+            }
+        }
 
         // Build rules only for known keys
         $rules = [];

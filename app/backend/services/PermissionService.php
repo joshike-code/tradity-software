@@ -33,6 +33,7 @@ class PermissionService
             'manage_admins',
             'manage_keys',
             'manage_server',
+            'manage_crm',
         ];
     }
 

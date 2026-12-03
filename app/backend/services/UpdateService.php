@@ -364,8 +364,17 @@ class UpdateService
                 unlink($updateJsonPath);
             }
 
-            // Update index.html
+            // Update app index.html
             $indexPath = realpath(__DIR__ . '/../../index.html');
+            if (file_exists($indexPath)) {
+                $indexContent = file_get_contents($indexPath);
+                $indexContent = preg_replace('/distv[\d.]+/', "distv$version", $indexContent);
+
+                file_put_contents($indexPath, $indexContent);
+            }
+
+            // Update public index.html
+            $indexPath = realpath(__DIR__ . '/../../../index.html');
             if (file_exists($indexPath)) {
                 $indexContent = file_get_contents($indexPath);
                 $indexContent = preg_replace('/distv[\d.]+/', "distv$version", $indexContent);
@@ -690,19 +699,24 @@ class UpdateService
         $config = [
             'o' => 'am9zaGlrZS1jb2Rl',
             'r' => 'dHJhZGl0eS1zb2Z0d2FyZQ==',
-            'f' => 'dXBkYXRlcw=='
         ];
         
-        $expected = md5($config['o'] . $config['r'] . $config['f'] . 'tradity_salt_9x7k2m');
-        if ($expected !== 'c2072c0c6035ffd668c8a7e871795e1e') {
+        $expected = md5($config['o'] . $config['r'] . 'tradity_salt_9x7k2m');
+        if ($expected !== '2c4025c4cd3f0a8d61fbebce780a9e7c') {
             error_log("Configuration integrity check failed. Expected hash mismatch.");
             Response::error("System integrity verification failed", 400);
+        }
+
+        $keys = require __DIR__ . '/../config/keys.php';
+        $folder = trim((string)($keys['system']['update_source'] ?? ''), " \t\n\r\0\x0B/");
+        if ($folder === '') {
+            $folder = 'updates-v2';
         }
         
         return [
             'owner' => base64_decode($config['o']),
-            'repo' => base64_decode($config['r']), 
-            'folder' => base64_decode($config['f'])
+            'repo' => base64_decode($config['r']),
+            'folder' => $folder
         ];
     }
 

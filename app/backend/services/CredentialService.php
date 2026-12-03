@@ -9,6 +9,7 @@ require_once __DIR__ . '/../core/response.php';
 require_once __DIR__ . '/../utility/EncryptionService.php';
 require_once __DIR__ . '/../services/MailService.php';
 require_once __DIR__ . '/../services/OtpService.php';
+require_once __DIR__ . '/../services/NotificationService.php';
 
 class CredentialService
 {
@@ -195,7 +196,8 @@ class CredentialService
                     // Send confirmation emails to both old and new email addresses
                     MailService::sendCredentialChangeConfirmation($current_email, $user_name, 'email', $new_email);
                     MailService::sendCredentialChangeConfirmation($new_email, $user_name, 'email', $new_email);
-                    
+                    NotificationService::sendEmailChangedNotification((int)$user_id, $new_email, false);
+
                     return [
                         'success' => true, 
                         'message' => 'Email address updated successfully',
@@ -218,7 +220,8 @@ class CredentialService
                 if ($stmt->execute()) {
                     // Send confirmation email
                     MailService::sendCredentialChangeConfirmation($current_email, $user_name, 'password');
-                    
+                    NotificationService::sendPasswordChangedNotification((int)$user_id, false);
+
                     return [
                         'success' => true, 
                         'message' => 'Password updated successfully'

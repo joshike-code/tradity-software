@@ -1,2 +1,3 @@
 updates/ export-ignore
+updates-v2/ export-ignore
 *.css linguist-vendored

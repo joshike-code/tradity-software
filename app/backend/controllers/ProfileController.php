@@ -15,172 +15,276 @@ require_once __DIR__ . '/../core/response.php';
 require_once __DIR__ . '/../core/SanitizationService.php';
 require_once __DIR__ . '/../middleware/Validator.php';
 
-class ProfileController {
-
-    public static function getUserProfile($user_id) {
+class ProfileController
+{
+    public static function getUserProfile($user_id)
+    {
         $response = ProfileService::getUserProfile($user_id);
         Response::success($response);
     }
 
-    public static function updateUserAccountProfile($user_id) {
-        $rawInput = json_decode(file_get_contents("php://input"), true);
+    private static function respondWithUpdatedProfile(int $user_id): void
+    {
+        $account = ProfileService::getUserProfile($user_id);
+        $userData = UserService::getUserById($user_id);
+        Response::success([
+            'account' => $account,
+            'user' => $userData,
+        ]);
+    }
+
+    public static function updatePersonalDetails($user_id)
+    {
+        $rawInput = json_decode(file_get_contents("php://input"), true) ?? [];
         $input = SanitizationService::sanitize($rawInput);
-        
+
         $rules = [
-            'email'  => 'null|email',
-            'fname'  => 'null|string',
-            'lname'  => 'null|string',
-            'country'  => 'null|string',
-            'phone'  => 'null|stringOrNumeric',
-            'promotional_email'  => 'null|boolean',
-            'trading_experience'  => 'null|stringOrNumeric',
-            'trading_duration'  => 'null|stringOrNumeric',
-            'trading_instrument'  => 'null|stringOrNumeric',
-            'trading_frequency'  => 'null|stringOrNumeric',
-            'trading_objective'  => 'null|stringOrNumeric',
-            'trading_risk'  => 'null|stringOrNumeric',
-            'employment_status'  => 'null|stringOrNumeric',
-            'annual_income'  => 'null|stringOrNumeric',
-            'income_source'  => 'null|stringOrNumeric',
-            'net_worth'  => 'null|stringOrNumeric',
-            'invest_amount'  => 'null|stringOrNumeric',
-            'debt'  => 'null|stringOrNumeric',
-            'pep'  => 'null|stringOrNumeric',
-            'pep_relationship'  => 'null|stringOrNumeric',
-            'pep_role'  => 'null|stringOrNumeric',
-            'dob'  => 'null|stringOrNumeric',
-            'gender'  => 'null|stringOrNumeric',
-            'doc_identity_type'  => 'null|stringOrNumeric',
-            'doc_identity_id'  => 'null|stringOrNumeric',
-            'doc_identity_country'  => 'null|stringOrNumeric',
-            'street'  => 'null|stringOrNumeric',
-            'city'  => 'null|stringOrNumeric',
-            'state'  => 'null|stringOrNumeric',
-            'postal'  => 'null|stringOrNumeric',
-            'doc_address_type'  => 'null|stringOrNumeric',
-            'doc_address_date'  => 'null|stringOrNumeric',
-            'employer_name'  => 'null|stringOrNumeric',
-            'business_name'  => 'null|stringOrNumeric',
-            'doc_income_type'  => 'null|stringOrNumeric',
-            'dob_place'  => 'null|stringOrNumeric',
-            'tax_country'  => 'null|stringOrNumeric',
-            'tax_id'  => 'null|stringOrNumeric',
-            'us_citizen'  => 'null|stringOrNumeric',
-            'filled_group'  => 'required|string',
+            'fname' => 'required|string',
+            'lname' => 'required|string',
+            'gender' => 'required|string',
+            'dob' => 'required|stringOrNumeric',
+            'country_of_birth' => 'required|string',
+            'citizenship' => 'required|string',
         ];
-        
         $input_errors = Validator::validate($input, $rules);
-        if(!empty($input_errors)) {
+        if (!empty($input_errors)) {
             Response::error(['validation_errors' => $input_errors], 422);
         }
 
-        $response = ProfileService::updateUserProfile($user_id, $input);
-        if($response) {
-            $account = ProfileService::getUserProfile($user_id);
-            $kycData = KycService::getKycCompletionData($user_id);
-            $category = '';
-            if(!$kycData['is_complete']) {
-                $category = array_values($kycData['incomplete_categories'])[0];
-            }
-            if($category === '') {
-                NotificationService::sendKYCCompleteNotification($user_id);
-            }
-
-            Response::success([
-                'account' => $account,
-                'nextCategory' => $category
-            ]);
-        }
+        ProfileService::updatePersonalDetails((int)$user_id, $input);
+        self::respondWithUpdatedProfile((int)$user_id);
     }
 
-    public static function updateUserKycProfile($user_id) {
-        $rawInput = json_decode(file_get_contents("php://input"), true);
+    public static function updateHomeAddress($user_id)
+    {
+        $rawInput = json_decode(file_get_contents("php://input"), true) ?? [];
         $input = SanitizationService::sanitize($rawInput);
-        
+
         $rules = [
-            'fname'  => 'required|string',
-            'lname'  => 'required|string',
-            'country' => 'required|string',
-            'phone' => 'required|stringOrNumeric',
-            'dob_place'  => 'required|string',
-            'tax_country' => 'required|string',
-            'tax_id' => 'null|stringOrNumeric',
-            'us_citizen' => 'required|boolean',
-            'trading_objective' => 'required|string',
-            'employment_status'  => 'required|string',
-            'pep' => 'required|string',
-            'dob' => 'required|stringOrNumeric',
             'street' => 'required|stringOrNumeric',
             'city' => 'required|string',
-            'state' => 'required|string',
+            'state' => 'required|stringOrNumeric',
             'postal' => 'required|stringOrNumeric',
-            'account_currency' => 'required|string',
-            'filled_group'  => 'required|string',
+            'country' => 'required|string',
         ];
-        
         $input_errors = Validator::validate($input, $rules);
-        if(!empty($input_errors)) {
+        if (!empty($input_errors)) {
             Response::error(['validation_errors' => $input_errors], 422);
         }
 
-        $response = ProfileService::updateUserProfile($user_id, $input);
-        if($response) {
-            // account/profile, trade_account, user, trade_accounts
-            $trade_account = TradeAccountService::createAccount($user_id, 'real'); //create real account
-            TradeAccountService::switchCurrentAccount($user_id, $trade_account['id_hash']); //switch to real account
-
-            $account = ProfileService::getUserProfile($user_id); //fetch
-            $trade_accounts = TradeAccountService::getUserAccounts($user_id); //fetch
-            $userData = UserService::getUserById($user_id); //fetch
-
-            Response::success(['account' => $account, 'balance' => $trade_account['balance'], 'trade_account' => $trade_account, 'trade_accounts' => $trade_accounts, 'user' => $userData]);
-        }
+        ProfileService::updateHomeAddress((int)$user_id, $input);
+        self::respondWithUpdatedProfile((int)$user_id);
     }
 
-    public static function uploadDocument($user_id) {
-        $rawInput = json_decode(file_get_contents("php://input"), true);
+    public static function updateAdditionalInfo($user_id)
+    {
+        $rawInput = json_decode(file_get_contents("php://input"), true) ?? [];
         $input = SanitizationService::sanitize($rawInput);
-        
+
         $rules = [
-            'filetype'  => 'required|string',
-            'file'      => 'required|string'
+            'account_opening_reason' => 'required|string',
         ];
-        
         $input_errors = Validator::validate($input, $rules);
-        if(!empty($input_errors)) {
+        if (!empty($input_errors)) {
             Response::error(['validation_errors' => $input_errors], 422);
         }
 
-        ProfileService::uploadDocument($user_id, $input);
+        ProfileService::updateAdditionalInfo((int)$user_id, $input);
+        self::respondWithUpdatedProfile((int)$user_id);
     }
 
-    public static function getUserProfileById($profile_user_id) {
+    public static function updateTaxInfo($user_id)
+    {
+        $rawInput = json_decode(file_get_contents("php://input"), true) ?? [];
+        $input = SanitizationService::sanitize($rawInput);
+        $hasTax = strtolower(trim((string)($input['has_tax'] ?? '')));
+
+        if (!in_array($hasTax, ['yes', 'no'], true)) {
+            Response::error(['validation_errors' => ['has_tax' => ['Please select whether you have tax details to provide.']]], 422);
+        }
+
+        if ($hasTax === 'yes') {
+            $rules = [
+                'tax_country' => 'required|string',
+                'tax_id' => 'required|stringOrNumeric',
+            ];
+        } else {
+            $rules = [
+                'no_tin_reason' => 'required|string',
+            ];
+        }
+
+        $input_errors = Validator::validate($input, $rules);
+        if (!empty($input_errors)) {
+            Response::error(['validation_errors' => $input_errors], 422);
+        }
+
+        ProfileService::updateTaxInfo((int)$user_id, $input);
+        NotificationService::sendTaxInfoSubmittedNotification((int)$user_id);
+        self::respondWithUpdatedProfile((int)$user_id);
+    }
+
+    public static function updateFinancialAssessment($user_id)
+    {
+        $rawInput = json_decode(file_get_contents("php://input"), true) ?? [];
+        $input = SanitizationService::sanitize($rawInput);
+
+        $rules = [
+            'employment_status' => 'required|string',
+            'occupation' => 'required|string',
+            'industry' => 'required|string',
+            'source_of_funds' => 'required|string',
+            'source_of_wealth' => 'required|string',
+            'annual_income' => 'required|string',
+            'net_worth' => 'required|string',
+            'annual_investment' => 'required|string',
+        ];
+        $input_errors = Validator::validate($input, $rules);
+        if (!empty($input_errors)) {
+            Response::error(['validation_errors' => $input_errors], 422);
+        }
+
+        $prevSummary = KycService::getUserKycSummary((int)$user_id);
+        $wasCompleted = !empty($prevSummary['financial_assessment_completed']);
+
+        ProfileService::updateFinancialAssessment((int)$user_id, $input);
+        NotificationService::sendFinancialAssessmentCompletedNotification((int)$user_id, $wasCompleted);
+        self::respondWithUpdatedProfile((int)$user_id);
+    }
+
+    public static function updatePhone($user_id)
+    {
+        $rawInput = json_decode(file_get_contents("php://input"), true) ?? [];
+        $input = SanitizationService::sanitize($rawInput);
+
+        $rules = [
+            'phone' => 'required|stringOrNumeric',
+        ];
+        $input_errors = Validator::validate($input, $rules);
+        if (!empty($input_errors)) {
+            Response::error(['validation_errors' => $input_errors], 422);
+        }
+
+        ProfileService::updatePhone((int)$user_id, $input);
+        NotificationService::sendPhoneUpdatedNotification((int)$user_id);
+        self::respondWithUpdatedProfile((int)$user_id);
+    }
+
+    public static function completeBasicKyc($user_id)
+    {
+        $uid = (int)$user_id;
+        $rawInput = json_decode(file_get_contents("php://input"), true) ?? [];
+        $input = SanitizationService::sanitize($rawInput);
+
+        $rules = [
+            'fname' => 'required|string',
+            'lname' => 'required|string',
+            'gender' => 'required|string',
+            'dob' => 'required|stringOrNumeric',
+            'country_of_birth' => 'required|string',
+            'citizenship' => 'required|string',
+            'account_opening_reason' => 'required|string',
+        ];
+        $input_errors = Validator::validate($input, $rules);
+        if (!empty($input_errors)) {
+            Response::error(['validation_errors' => $input_errors], 422);
+        }
+
+        $prevSummary = KycService::getUserKycSummary($uid);
+        $wasCompleted = !empty($prevSummary['basic_kyc_completed']);
+
+        ProfileService::completeBasicKyc($uid, $input);
+
+        // Create Real CFDs trade account if user does not already have one (Real Options is created on switch or transfer)
+        $existingAccounts = TradeAccountService::getUserAccounts($uid);
+        $realAccount = null;
+        foreach ($existingAccounts as $acc) {
+            if (($acc['type'] ?? '') === 'real' && ($acc['service'] ?? 'cfds') === 'cfds') {
+                $realAccount = $acc;
+                break;
+            }
+        }
+        if (!$realAccount) {
+            $realAccount = TradeAccountService::createAccount($uid, 'real', '0', 'cfds');
+            TradeAccountService::switchCurrentAccount($uid, $realAccount['id_hash']);
+        }
+
+        if (!$wasCompleted) {
+            NotificationService::sendBasicKycCompletedNotification($uid);
+        }
+
+        $account = ProfileService::getUserProfile($uid);
+        $trade_accounts = TradeAccountService::getUserAccounts($uid);
+        $userData = UserService::getUserById($uid);
+
+        Response::success([
+            'account' => $account,
+            'balance' => $realAccount['balance'] ?? 0,
+            'trade_account' => $realAccount,
+            'trade_accounts' => $trade_accounts,
+            'user' => $userData,
+        ]);
+    }
+
+    public static function submitPoi($user_id)
+    {
+        $uid = (int)$user_id;
+        $rawInput = json_decode(file_get_contents("php://input"), true);
+        if (!is_array($rawInput)) {
+            $rawInput = [];
+        }
+
+        // Sanitize text metadata only; preserve raw base64 images
+        $meta = SanitizationService::sanitize([
+            'country' => isset($rawInput['country']) ? (string)$rawInput['country'] : '',
+            'id_type' => isset($rawInput['id_type']) ? (string)$rawInput['id_type'] : '',
+        ]);
+
+        $payload = [
+            'country' => (string)($meta['country'] ?? ''),
+            'id_type' => (string)($meta['id_type'] ?? ''),
+            'front_image' => $rawInput['front_image'] ?? null,
+            'back_image' => $rawInput['back_image'] ?? null,
+            'selfie_image' => $rawInput['selfie_image'] ?? null,
+        ];
+
+        ProfileService::submitPoi($uid, $payload);
+        NotificationService::sendVerificationSubmittedNotification($uid, 'poi');
+        self::respondWithUpdatedProfile($uid);
+    }
+
+    public static function submitPoa($user_id)
+    {
+        $uid = (int)$user_id;
+        $rawInput = json_decode(file_get_contents("php://input"), true) ?? [];
+        $input = SanitizationService::sanitize($rawInput);
+
+        $rules = [
+            'address' => 'required|stringOrNumeric',
+        ];
+        $input_errors = Validator::validate($input, $rules);
+        if (!empty($input_errors)) {
+            Response::error(['validation_errors' => $input_errors], 422);
+        }
+
+        ProfileService::submitPoa($uid, $input);
+        NotificationService::sendVerificationSubmittedNotification($uid, 'poa');
+        self::respondWithUpdatedProfile($uid);
+    }
+
+    public static function getUserProfileById($profile_user_id)
+    {
         $profile = ProfileService::getUserProfile($profile_user_id);
         Response::success($profile);
     }
 
-    public static function getAllUserProfiles() {
+    public static function getAllUserProfiles()
+    {
         ProfileService::getAllUserProfiles();
     }
 
-    public static function searchUsersByName($name) {
+    public static function searchUsersByName($name)
+    {
         ProfileService::searchUsersByName($name);
-    }
-
-    public static function updateKYCStatus($user_id) {
-        $rawInput = json_decode(file_get_contents("php://input"), true);
-        $input = SanitizationService::sanitize($rawInput);
-        
-        // Validate Input
-        $rules = [
-            'kyc_status'  => 'required|string',
-            'verification_notes'  => 'string'
-        ];
-        $input_errors = Validator::validate($input, $rules);
-        if(!empty($input_errors)) {
-            Response::error(['validation_errors' => $input_errors], 422);
-        }
-
-        ProfileService::updateKYCStatus($user_id, $input);
     }
 }

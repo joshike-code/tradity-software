@@ -15,7 +15,20 @@ class ApiKeysController {
 
     public static function getApiKeys() {
         // Specify which keys to fetch - you can modify this list as needed
-        $settings = ApiKeysService::getApiKeys(['FINNHUB_API_KEY', 'TWELVE_DATA_API_KEY', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'FACEBOOK_APP_ID', 'FACEBOOK_APP_SECRET', 'APPLE_CLIENT_ID', 'APPLE_TEAM_ID', 'APPLE_KEY_ID', 'APPLE_PRIVATE_KEY']);
+        $settings = ApiKeysService::getApiKeys([
+            'FINNHUB_API_KEY',
+            'TWELVE_DATA_API_KEY',
+            'GOOGLE_CLIENT_ID',
+            'GOOGLE_CLIENT_SECRET',
+            'FACEBOOK_APP_ID',
+            'FACEBOOK_APP_SECRET',
+            'APPLE_CLIENT_ID',
+            'APPLE_TEAM_ID',
+            'APPLE_KEY_ID',
+            'APPLE_PRIVATE_KEY',
+            'PAYMENTO_API_KEY',
+            'PAYMENTO_SECRET_KEY',
+        ]);
         Response::success($settings);
     }
 
@@ -36,6 +49,8 @@ class ApiKeysController {
             'APPLE_TEAM_ID' => 'null|string',
             'APPLE_KEY_ID' => 'null|string',
             'APPLE_PRIVATE_KEY' => 'null|string',
+            'PAYMENTO_API_KEY' => 'null|string',
+            'PAYMENTO_SECRET_KEY' => 'null|string',
         ];
         $input_errors = Validator::validate($input, $rules);
         if(!empty($input_errors)) {

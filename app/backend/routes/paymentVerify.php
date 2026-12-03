@@ -51,6 +51,10 @@ switch ($_SERVER['REQUEST_METHOD']) {
             PaymentController::confirmIcashonePayment($user_id, $rawInput);
         } else if ($id === 'voucherry') {
             PaymentController::confirmVoucherryPayment($user_id, $rawInput);
+        } else if ($id === 'paymento') {
+            PaymentController::confirmPaymentoPayment($user_id, $rawInput);
+        } else if ($id === 'paypal') {
+            PaymentController::confirmPayPalPayment($user_id, $rawInput);
         } else {
             Response::error('Method not allowed', 405);
         }

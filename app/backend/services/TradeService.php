@@ -11,6 +11,7 @@ require_once __DIR__ . '/../services/TransactionService.php';
 require_once __DIR__ . '/../services/ProfitCalculationService.php';
 require_once __DIR__ . '/../services/WebSocketNotificationQueue.php';
 require_once __DIR__ . '/../services/PriceFormatterService.php';
+require_once __DIR__ . '/../services/PlanService.php';
 
 class TradeService
 {
@@ -164,6 +165,11 @@ class TradeService
             $account = TradeAccountService::getUserCurrentAccount($user_id);
             $current_account = $account['id_hash'];
             $leverage = intval($account['leverage']);
+            $cfdLimits = null;
+            if (($account['type'] ?? '') === 'real') {
+                $cfdLimits = PlanService::getEffectiveCfdLimits((int)$user_id);
+                $leverage = min($leverage, (int)$cfdLimits['max_leverage']);
+            }
 
             // Get pair details including spread, pip_value, and digits
             $pair = $input['pair'];
@@ -177,6 +183,9 @@ class TradeService
             }
             
             $pairData = $pairResult->fetch_assoc();
+            if ($cfdLimits !== null) {
+                $pairData['spread'] = max(floatval($pairData['spread']), floatval($cfdLimits['min_spread']));
+            }
 
             // Get current market price from cache
             $currentPrice = ProfitCalculationService::getCurrentPairPrice($pair);

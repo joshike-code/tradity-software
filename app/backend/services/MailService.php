@@ -71,6 +71,22 @@ class MailService
                     <strong>$otp</strong><br><br>
                     This code is valid for 30 minutes. If you did not request this email change, you can safely ignore this message and your account will remain unchanged.";
                 break;
+
+            case 'passkey':
+                $subject = "Passkey Setup Verification Code";
+                $message = "We received a request to set up a passkey for your $platformName account.<br><br>
+                    Use the 6-digit one-time verification code below to proceed:<br><br>
+                    <strong>$otp</strong><br><br>
+                    This code is valid for 30 minutes. If you did not request this, please secure your account immediately.";
+                break;
+
+            case 'close-account':
+                $subject = "Confirm Account Closure";
+                $message = "We received a request to permanently close your $platformName account.<br><br>
+                    Use the 6-digit verification code below to confirm account closure:<br><br>
+                    <strong>$otp</strong><br><br>
+                    This code is valid for 30 minutes. Closing your account is permanent and cannot be undone. If you did not request this, please ignore this email and secure your account.";
+                break;
             
             case 'register':
             default:
@@ -323,13 +339,80 @@ class MailService
         }
     }
 
+    /**
+     * Send escalated support chat alert to Platform Support Email
+     */
+    public static function sendCrmEscalationEmail(array $escalation, array $transcript = []): bool
+    {
+        try {
+            $keys = require __DIR__ . '/../config/keys.php';
+            $supportEmail = trim((string)($keys['platform']['supportmail'] ?? ''));
+            if ($supportEmail === '' || !filter_var($supportEmail, FILTER_VALIDATE_EMAIL)) {
+                $supportEmail = trim((string)($keys['phpmailer']['admin'] ?? $keys['phpmailer']['from'] ?? ''));
+            }
+            if ($supportEmail === '' || !filter_var($supportEmail, FILTER_VALIDATE_EMAIL)) {
+                error_log("MailService::sendCrmEscalationEmail - No valid platform support or admin email configured");
+                return false;
+            }
+
+            $platformName = $keys['platform']['name'] ?? 'Traditi';
+            $platformUrl = $keys['platform']['url'] ?? '';
+            $priority = strtoupper((string)($escalation['priority'] ?? 'normal'));
+            $clientLabel = !empty($escalation['user_email'])
+                ? ($escalation['user_name'] ?? 'Client') . " ({$escalation['user_email']})"
+                : (($escalation['guest_name'] ?? 'Guest Visitor') . (!empty($escalation['guest_email']) ? " ({$escalation['guest_email']})" : ' (No email provided)'));
+            $reason = htmlspecialchars((string)($escalation['reason'] ?? 'Live assistance requested'), ENT_QUOTES, 'UTF-8');
+            $summary = htmlspecialchars((string)($escalation['summary'] ?? ''), ENT_QUOTES, 'UTF-8');
+            $pageCtx = htmlspecialchars((string)($escalation['page_context'] ?? 'Unknown'), ENT_QUOTES, 'UTF-8');
+
+            $transcriptHtml = '';
+            $slice = array_slice($transcript, -6);
+            if (!empty($slice)) {
+                $transcriptHtml .= '<div style="margin-top:16px;padding:12px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0;">';
+                $transcriptHtml .= '<p style="margin:0 0 8px 0;font-weight:bold;font-size:13px;color:#334155;">Recent Conversation with Andy:</p>';
+                foreach ($slice as $msg) {
+                    $senderLabel = ($msg['sender'] ?? 'user') === 'user' ? 'Client' : (($msg['sender'] ?? '') === 'bot' ? 'Andy (AI)' : 'Agent');
+                    $text = htmlspecialchars((string)($msg['message'] ?? ''), ENT_QUOTES, 'UTF-8');
+                    $transcriptHtml .= "<p style=\"margin:4px 0;font-size:13px;color:#1e293b;\"><strong>{$senderLabel}:</strong> {$text}</p>";
+                }
+                $transcriptHtml .= '</div>';
+            }
+
+            $crmUrl = $platformUrl !== '' ? 'https://' . rtrim($platformUrl, '/') . '/crm-dashboard' : '#';
+            $subject = "[{$priority}] Support Escalation from Andy AI - " . strip_tags($clientLabel);
+            $htmlMessage = "
+                <p style=\"font-size:15px;color:#0f172a;margin:0 0 12px 0;\">
+                    <strong>Andy (AI Support)</strong> has escalated a conversation requiring human follow-up on <strong>{$platformName}</strong>.
+                </p>
+                <table style=\"width:100%;border-collapse:collapse;font-size:14px;color:#334155;\">
+                    <tr><td style=\"padding:6px 0;font-weight:bold;width:140px;\">Client:</td><td style=\"padding:6px 0;\">" . htmlspecialchars($clientLabel, ENT_QUOTES, 'UTF-8') . "</td></tr>
+                    <tr><td style=\"padding:6px 0;font-weight:bold;\">Priority:</td><td style=\"padding:6px 0;\"><strong>{$priority}</strong></td></tr>
+                    <tr><td style=\"padding:6px 0;font-weight:bold;\">Current Page:</td><td style=\"padding:6px 0;\">{$pageCtx}</td></tr>
+                    <tr><td style=\"padding:6px 0;font-weight:bold;\">Reason:</td><td style=\"padding:6px 0;\">{$reason}</td></tr>
+                </table>
+                <div style=\"margin-top:12px;padding:12px;background:#fff7ed;border-left:4px solid #f97316;border-radius:4px;\">
+                    <p style=\"margin:0;font-size:14px;color:#9a3412;\"><strong>Andy Summary:</strong> {$summary}</p>
+                </div>
+                {$transcriptHtml}
+                <p style=\"margin-top:18px;\">
+                    <a href=\"{$crmUrl}\" style=\"display:inline-block;padding:10px 18px;background:#0061AC;color:#ffffff;text-decoration:none;border-radius:6px;font-weight:bold;font-size:14px;\">Open CRM Dashboard</a>
+                </p>
+            ";
+
+            return self::sendEmail($supportEmail, $subject, $htmlMessage, true);
+        } catch (Exception $e) {
+            error_log("MailService::sendCrmEscalationEmail - " . $e->getMessage());
+            return false;
+        }
+    }
+
     private static function sendEmail(string $toEmail, string $subject, string $htmlMessage, bool $useTemplate = true): bool
     {
         try {
             $keys = require __DIR__ . '/../config/keys.php';
             $platformName = $keys['platform']['name'];
             $platformUrl = $keys['platform']['url'];
-            $themeColor = '#' . ($platform['platform']['theme_color'] ?? '006CBF');
+            $themeColor = '#' . ($keys['platform']['theme_color'] ?? '006CBF');
             $mainLogo = $keys['platform']['main_logo'];
             $logoLink = 'https://' . $platformUrl . '/app/backend/' . $mainLogo;
             // $logoLink = 'https://*******.live/traditi_logo.png'; // FOR LOCAL TESTING ONLY, REMOVE IN PRODUCTION

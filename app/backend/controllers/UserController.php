@@ -8,6 +8,7 @@ error_reporting(E_ALL);
 
 
 require_once __DIR__ . '/../services/UserService.php';
+require_once __DIR__ . '/../services/ProfileService.php';
 require_once __DIR__ . '/../core/response.php';
 require_once __DIR__ . '/../core/SanitizationService.php';
 require_once __DIR__ . '/../middleware/Validator.php';
@@ -19,6 +20,9 @@ class UserController {
         $userData = UserService::getUserById($user_id);
         if($userData['status'] === 'suspended') {
             Response::error('User suspended', 400);
+        }
+        if($userData['status'] === 'closed') {
+            Response::error('User account closed', 400);
         }
         if($role === 'user') {
             $account = TradeAccountService::getAccountById($user_id, $userData['current_account']);
@@ -129,47 +133,51 @@ class UserController {
         };
     }
 
-    public static function updateKycStatus($user_id) {
-        $rawInput = json_decode(file_get_contents("php://input"), true);
+    public static function updateVerificationStatus($user_id) {
+        $rawInput = json_decode(file_get_contents("php://input"), true) ?? [];
         $input = SanitizationService::sanitize($rawInput);
-        
-        // Validate Input
+
         $rules = [
-            'status'  => 'required|string'
+            'doc_type' => 'required|string',
+            'status' => 'required|string',
         ];
         $input_errors = Validator::validate($input, $rules);
-        if(!empty($input_errors)) {
+        if (!empty($input_errors)) {
             Response::error(['validation_errors' => $input_errors], 422);
         }
 
-        $response = UserService::updateKycStatus($user_id, $input);
-        if($response) {
-            self::getUserToAdmin($user_id);
-        };
+        $uid = (int)$user_id;
+        $response = UserService::updateVerificationStatus($uid, $input);
+        if ($response) {
+            Response::success([
+                'user' => UserService::getUserById($uid),
+                'trade_accounts' => TradeAccountService::getUserAccounts($uid),
+                'account' => ProfileService::getUserProfile($uid),
+            ]);
+        }
     }
 
-    public static function updateKycConfig($user_id) {
-        $rawInput = json_decode(file_get_contents("php://input"), true);
+    public static function updateTaxInfoRequirement($user_id) {
+        $rawInput = json_decode(file_get_contents("php://input"), true) ?? [];
         $input = SanitizationService::sanitize($rawInput);
-        
-        // Validate Input
+
         $rules = [
-            'personal_details_isRequired' => 'required|boolean', 
-            'trading_assessment_isRequired' => 'required|boolean', 
-            'financial_assessment_isRequired' => 'required|boolean', 
-            'identity_verification_isRequired' => 'required|boolean', 
-            'income_verification_isRequired' => 'required|boolean', 
-            'address_verification_isRequired' => 'required|boolean'
+            'required' => 'required|boolean',
         ];
         $input_errors = Validator::validate($input, $rules);
-        if(!empty($input_errors)) {
+        if (!empty($input_errors)) {
             Response::error(['validation_errors' => $input_errors], 422);
         }
 
-        $response = UserService::updateKycConfig($user_id, $input);
-        if($response) {
-            self::getUserToAdmin($user_id);
-        };
+        $uid = (int)$user_id;
+        $response = UserService::updateTaxInfoRequirement($uid, $input);
+        if ($response) {
+            Response::success([
+                'user' => UserService::getUserById($uid),
+                'trade_accounts' => TradeAccountService::getUserAccounts($uid),
+                'account' => ProfileService::getUserProfile($uid),
+            ]);
+        }
     }
 
     public static function updateProfile($user_id) {
@@ -504,7 +512,8 @@ class UserController {
         $rules = [
             'email'  => 'required|email',
             'password'  => 'required|password',
-            'otp'  => 'required|string'
+            'otp'  => 'required|string',
+            'country'  => 'required|string',
         ];
         $input_errors = Validator::validate($input, $rules);
         if(!empty($input_errors)) {
@@ -519,6 +528,70 @@ class UserController {
         if($registerStatus) {
             UserService::loginUser($email, $password, $type);
         }
+    }
+
+    public static function passkeyLoginOptions() {
+        $rawInput = json_decode(file_get_contents("php://input"), true) ?? [];
+        $email = isset($rawInput['email']) ? trim((string)$rawInput['email']) : null;
+        $rpId = isset($rawInput['rp_id']) ? trim((string)$rawInput['rp_id']) : null;
+        UserService::passkeyLoginOptions($email, $rpId);
+    }
+
+    public static function loginWithPasskey() {
+        $rawInput = json_decode(file_get_contents("php://input"), true) ?? [];
+        UserService::loginWithPasskey($rawInput);
+    }
+
+    public static function getVisitorCountry() {
+        $country = 'US';
+        $detected = false;
+        try {
+            $ipData = UserService::getIpData();
+            $rawCode = (string)($ipData['countryCode'] ?? '');
+            if ($rawCode !== '') {
+                $normalized = UserService::normalizeCountryCode($rawCode);
+                if ($normalized !== '') {
+                    $country = $normalized;
+                    $detected = true;
+                }
+            }
+        } catch (\Throwable $e) {
+            // Safe fallback to US
+        }
+
+        Response::success([
+            'country'  => $country,
+            'detected' => $detected,
+        ]);
+    }
+
+    public static function getCloseAccountStatus($user_id) {
+        $eligibility = UserService::checkCloseAccountEligibility((int)$user_id);
+        Response::success($eligibility);
+    }
+
+    public static function sendCloseAccountOtp($user_id) {
+        UserService::sendCloseAccountOtp((int)$user_id);
+    }
+
+    public static function verifyCloseAccountOtp($user_id) {
+        $rawInput = json_decode(file_get_contents("php://input"), true) ?? [];
+        $otp = isset($rawInput['otp']) ? trim((string)$rawInput['otp']) : '';
+        if (!preg_match('/^\d{6}$/', $otp)) {
+            Response::error('Please enter a valid 6-digit verification code', 422);
+        }
+        UserService::verifyCloseAccountOtp((int)$user_id, $otp);
+    }
+
+    public static function closeUserAccount($user_id) {
+        $rawInput = json_decode(file_get_contents("php://input"), true) ?? [];
+        $input = SanitizationService::sanitize($rawInput);
+        $closeToken = isset($rawInput['close_account_token']) ? trim((string)$rawInput['close_account_token']) : '';
+        $reasons = is_array($input['reasons'] ?? null) ? $input['reasons'] : [];
+        if ($closeToken === '') {
+            Response::error('Account closure verification token is missing', 422);
+        }
+        UserService::closeUserAccount((int)$user_id, $closeToken, $reasons);
     }
 }
 

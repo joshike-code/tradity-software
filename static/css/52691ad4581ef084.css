@@ -1,0 +1,46 @@
+.ResponsiveHero-module__nHi3da__root {
+  background-image: var(--raven-hero-background-mobile), var(--raven-hero-background-preview)
+}
+
+@media (min-width:992px) {
+  .ResponsiveHero-module__nHi3da__root {
+    background-image: var(--raven-hero-background-desktop), var(--raven-hero-background-preview)
+  }
+}
+
+.ResponsiveHero-module__nHi3da__root[data-raven-hero-sync=pending] {
+  background-image: var(--raven-hero-background-mobile)
+}
+
+@media (min-width:992px) {
+  .ResponsiveHero-module__nHi3da__root[data-raven-hero-sync=pending] {
+    background-image: var(--raven-hero-background-desktop)
+  }
+}
+
+.ResponsiveHero-module__nHi3da__root[data-raven-hero-primary=pending] .hero__floating-image {
+  visibility: hidden
+}
+
+.ResponsiveHero-module__nHi3da__root[data-raven-hero-hold=background],
+.ResponsiveHero-module__nHi3da__root[data-raven-hero-hold=both] {
+  background-image: none
+}
+
+.ResponsiveHero-module__nHi3da__root[data-raven-hero-hold=both] img[data-raven-hero-fg],
+.ResponsiveHero-module__nHi3da__root[data-raven-hero-hold=background] img[data-raven-hero-fg=secondary] {
+  visibility: hidden
+}
+
+.ResponsiveHero-module__nHi3da__retina {
+  --raven-hero-background-mobile: var(--raven-hero-background-mobile-1x);
+  --raven-hero-background-desktop: var(--raven-hero-background-desktop-1x)
+}
+
+@media (min-resolution:1.5dppx),
+(-webkit-min-device-pixel-ratio:1.5) {
+  .ResponsiveHero-module__nHi3da__retina {
+    --raven-hero-background-mobile: var(--raven-hero-background-mobile-2x);
+    --raven-hero-background-desktop: var(--raven-hero-background-desktop-2x)
+  }
+}

@@ -6,6 +6,7 @@ error_reporting(E_ALL);
 
 require_once __DIR__ . '/../vendor/autoload.php';
 require_once __DIR__ . '/../config/db.php';
+require_once __DIR__ . '/../services/WebSocketNotificationQueue.php';
 
 use PHPMailer\PHPMailer\PHPMailer;
 use PHPMailer\PHPMailer\Exception;
@@ -98,8 +99,77 @@ class NotificationService
         }
     }
     
+    private const ALLOWED_TYPES = ['info', 'success', 'warning', 'alert', 'admin_message'];
+    private const ALLOWED_FILTERS = ['all', 'unread', 'snoozed', 'archived'];
+
+    private static function normalizeType(string $type): string
+    {
+        $normalized = strtolower(trim($type));
+        return in_array($normalized, self::ALLOWED_TYPES, true) ? $normalized : 'info';
+    }
+
+    private static function formatRow(array $row): array
+    {
+        $nowTs = isset($row['db_now_ts']) ? (int)$row['db_now_ts'] : time();
+        $createdAtTs = isset($row['created_at_ts']) && $row['created_at_ts'] !== null
+            ? (int)$row['created_at_ts']
+            : (!empty($row['created_at']) ? (int)strtotime((string)$row['created_at']) : $nowTs);
+        $snoozedUntilTs = isset($row['snoozed_until_ts']) && $row['snoozed_until_ts'] !== null
+            ? (int)$row['snoozed_until_ts']
+            : (!empty($row['snoozed_until']) ? (int)strtotime((string)$row['snoozed_until']) : null);
+        $isSnoozed = ($snoozedUntilTs !== null && $snoozedUntilTs > $nowTs);
+
+        $metadata = null;
+        if (isset($row['metadata']) && is_string($row['metadata']) && $row['metadata'] !== '') {
+            $decoded = json_decode($row['metadata'], true);
+            $metadata = (json_last_error() === JSON_ERROR_NONE) ? $decoded : null;
+        } elseif (isset($row['metadata']) && is_array($row['metadata'])) {
+            $metadata = $row['metadata'];
+        }
+
+        return [
+            'id'               => (int)$row['id'],
+            'type'             => (string)($row['type'] ?? 'info'),
+            'title'            => (string)($row['title'] ?? ''),
+            'msg'              => (string)($row['message'] ?? $row['msg'] ?? ''),
+            'cta'              => $row['cta'] ?? null,
+            'cta_link'         => $row['cta_link'] ?? null,
+            'is_read'          => (bool)($row['is_read'] ?? false),
+            'is_archived'      => (bool)($row['is_archived'] ?? false),
+            'read_at'          => $row['read_at'] ?? null,
+            'archived_at'      => $row['archived_at'] ?? null,
+            'snoozed_until'    => $row['snoozed_until'] ?? null,
+            'snoozed_until_ts' => $snoozedUntilTs,
+            'is_snoozed'       => $isSnoozed,
+            'metadata'         => $metadata,
+            'created_at'       => $row['created_at'] ?? date('Y-m-d H:i:s', $createdAtTs),
+            'created_at_ts'    => $createdAtTs,
+        ];
+    }
+
     /**
-     * Save in-app notification to database
+     * Clear expired snoozes for user so notifications automatically resurface
+     */
+    public static function unsnoozeExpired(int $userId): void
+    {
+        try {
+            $conn = Database::getConnection();
+            $stmt = $conn->prepare("
+                UPDATE notifications
+                SET snoozed_until = NULL
+                WHERE user_id = ? AND snoozed_until IS NOT NULL AND snoozed_until <= NOW()
+            ");
+            if ($stmt) {
+                $stmt->bind_param("i", $userId);
+                $stmt->execute();
+            }
+        } catch (Exception $e) {
+            error_log("NotificationService::unsnoozeExpired - " . $e->getMessage());
+        }
+    }
+
+    /**
+     * Save in-app notification to database and push real-time WS event
      */
     public static function saveInAppNotification(
         int $userId,
@@ -107,18 +177,49 @@ class NotificationService
         string $title,
         string $message,
         ?string $cta,
-        ?string $ctaLink
+        ?string $ctaLink,
+        ?array $metadata = null
     ): bool {
         try {
             $conn = Database::getConnection();
+            $safeType = self::normalizeType($type);
+            $metadataJson = $metadata !== null ? json_encode($metadata) : null;
+
             $stmt = $conn->prepare("
-                INSERT INTO notifications (user_id, type, title, message, cta, cta_link, is_read, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, 0, NOW())
+                INSERT INTO notifications (user_id, type, title, message, cta, cta_link, is_read, is_archived, metadata, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, NOW())
             ");
-            
-            $stmt->bind_param("isssss", $userId, $type, $title, $message, $cta, $ctaLink);
-            return $stmt->execute();
-            
+
+            $stmt->bind_param("issssss", $userId, $safeType, $title, $message, $cta, $ctaLink, $metadataJson);
+            $ok = $stmt->execute();
+
+            if ($ok) {
+                $insertId = (int)$conn->insert_id;
+                $nowTs = time();
+                $payload = [
+                    'id'               => $insertId,
+                    'type'             => $safeType,
+                    'title'            => $title,
+                    'msg'              => $message,
+                    'cta'              => $cta,
+                    'cta_link'         => $ctaLink,
+                    'is_read'          => false,
+                    'is_archived'      => false,
+                    'read_at'          => null,
+                    'archived_at'      => null,
+                    'snoozed_until'    => null,
+                    'snoozed_until_ts' => null,
+                    'is_snoozed'       => false,
+                    'metadata'         => $metadata,
+                    'created_at'       => date('Y-m-d H:i:s', $nowTs),
+                    'created_at_ts'    => $nowTs,
+                ];
+                $unreadCount = self::getUnreadCount($userId);
+                WebSocketNotificationQueue::queueInAppNotification($userId, $payload, $unreadCount);
+            }
+
+            return $ok;
+
         } catch (Exception $e) {
             error_log("NotificationService::saveInAppNotification - " . $e->getMessage());
             return false;
@@ -142,14 +243,124 @@ class NotificationService
         // Return true immediately - actual email sending happens in background via cron
         return true;
     }
+
+    /**
+     * Get bucket counts for inbox filters
+     */
+    public static function getCounts(int $userId): array
+    {
+        try {
+            $conn = Database::getConnection();
+            $stmt = $conn->prepare("
+                SELECT
+                    COALESCE(SUM(CASE WHEN is_archived = 0 AND (snoozed_until IS NULL OR snoozed_until <= NOW()) THEN 1 ELSE 0 END), 0) AS all_cnt,
+                    COALESCE(SUM(CASE WHEN is_archived = 0 AND is_read = 0 AND (snoozed_until IS NULL OR snoozed_until <= NOW()) THEN 1 ELSE 0 END), 0) AS unread_cnt,
+                    COALESCE(SUM(CASE WHEN is_archived = 0 AND snoozed_until IS NOT NULL AND snoozed_until > NOW() THEN 1 ELSE 0 END), 0) AS snoozed_cnt,
+                    COALESCE(SUM(CASE WHEN is_archived = 1 THEN 1 ELSE 0 END), 0) AS archived_cnt
+                FROM notifications
+                WHERE user_id = ?
+            ");
+            $stmt->bind_param("i", $userId);
+            $stmt->execute();
+            $row = $stmt->get_result()->fetch_assoc();
+
+            return [
+                'all'      => (int)($row['all_cnt'] ?? 0),
+                'unread'   => (int)($row['unread_cnt'] ?? 0),
+                'snoozed'  => (int)($row['snoozed_cnt'] ?? 0),
+                'archived' => (int)($row['archived_cnt'] ?? 0),
+            ];
+        } catch (Exception $e) {
+            error_log("NotificationService::getCounts - " . $e->getMessage());
+            return ['all' => 0, 'unread' => 0, 'snoozed' => 0, 'archived' => 0];
+        }
+    }
+
+    /**
+     * Get paginated inbox notifications for v2 UI
+     */
+    public static function getInboxNotifications(int $userId, string $filter = 'all', int $limit = 30, int $offset = 0): array
+    {
+        $safeFilter = in_array($filter, self::ALLOWED_FILTERS, true) ? $filter : 'all';
+        $safeLimit = max(1, min(100, $limit));
+        $safeOffset = max(0, $offset);
+
+        self::unsnoozeExpired($userId);
+
+        try {
+            $conn = Database::getConnection();
+
+            switch ($safeFilter) {
+                case 'unread':
+                    $whereClause = "WHERE user_id = ? AND is_archived = 0 AND is_read = 0 AND (snoozed_until IS NULL OR snoozed_until <= NOW())";
+                    $orderBy = "created_at DESC, id DESC";
+                    break;
+                case 'snoozed':
+                    $whereClause = "WHERE user_id = ? AND is_archived = 0 AND snoozed_until IS NOT NULL AND snoozed_until > NOW()";
+                    $orderBy = "snoozed_until ASC, created_at DESC";
+                    break;
+                case 'archived':
+                    $whereClause = "WHERE user_id = ? AND is_archived = 1";
+                    $orderBy = "COALESCE(archived_at, created_at) DESC, id DESC";
+                    break;
+                case 'all':
+                default:
+                    $whereClause = "WHERE user_id = ? AND is_archived = 0 AND (snoozed_until IS NULL OR snoozed_until <= NOW())";
+                    $orderBy = "created_at DESC, id DESC";
+                    break;
+            }
+
+            $fetchLimit = $safeLimit + 1;
+            $stmt = $conn->prepare("
+                SELECT
+                    id, type, title, message, cta, cta_link, is_read, is_archived,
+                    read_at, archived_at, snoozed_until, metadata, created_at,
+                    UNIX_TIMESTAMP(created_at) AS created_at_ts,
+                    UNIX_TIMESTAMP(snoozed_until) AS snoozed_until_ts,
+                    UNIX_TIMESTAMP(NOW()) AS db_now_ts
+                FROM notifications
+                $whereClause
+                ORDER BY $orderBy
+                LIMIT ? OFFSET ?
+            ");
+
+            $stmt->bind_param("iii", $userId, $fetchLimit, $safeOffset);
+            $stmt->execute();
+            $result = $stmt->get_result();
+
+            $rows = [];
+            while ($row = $result->fetch_assoc()) {
+                $rows[] = self::formatRow($row);
+            }
+
+            $hasMore = count($rows) > $safeLimit;
+            if ($hasMore) {
+                $rows = array_slice($rows, 0, $safeLimit);
+            }
+
+            $counts = self::getCounts($userId);
+
+            return [
+                'notifications' => $rows,
+                'unread_count'  => $counts['unread'],
+                'counts'        => $counts,
+                'has_more'      => $hasMore,
+                'filter'        => $safeFilter,
+            ];
+        } catch (Exception $e) {
+            error_log("NotificationService::getInboxNotifications - " . $e->getMessage());
+            return [
+                'notifications' => [],
+                'unread_count'  => 0,
+                'counts'        => ['all' => 0, 'unread' => 0, 'snoozed' => 0, 'archived' => 0],
+                'has_more'      => false,
+                'filter'        => $safeFilter,
+            ];
+        }
+    }
     
     /**
-     * Get user notifications
-     * 
-     * @param int $userId User ID
-     * @param bool $unreadOnly If true, returns only unread notifications (default)
-     * @param int $limit Maximum number of notifications to return
-     * @return array Array of notifications
+     * Get user notifications (v1 backward-compatible list)
      */
     public static function getUserNotifications(int $userId, bool $unreadOnly = true, int $limit = 50): array
     {
@@ -157,14 +368,17 @@ class NotificationService
             $conn = Database::getConnection();
             
             $whereClause = $unreadOnly 
-                ? "WHERE user_id = ? AND is_read = 0" 
-                : "WHERE user_id = ?";
+                ? "WHERE user_id = ? AND is_read = 0 AND is_archived = 0 AND (snoozed_until IS NULL OR snoozed_until <= NOW())" 
+                : "WHERE user_id = ? AND is_archived = 0 AND (snoozed_until IS NULL OR snoozed_until <= NOW())";
             
             $stmt = $conn->prepare("
-                SELECT id, type, title, message, cta, cta_link, is_read, created_at
+                SELECT id, type, title, message, cta, cta_link, is_read, is_archived, read_at, archived_at, snoozed_until, metadata, created_at,
+                       UNIX_TIMESTAMP(created_at) AS created_at_ts,
+                       UNIX_TIMESTAMP(snoozed_until) AS snoozed_until_ts,
+                       UNIX_TIMESTAMP(NOW()) AS db_now_ts
                 FROM notifications
                 $whereClause
-                ORDER BY created_at DESC
+                ORDER BY created_at DESC, id DESC
                 LIMIT ?
             ");
             
@@ -174,16 +388,7 @@ class NotificationService
             
             $notifications = [];
             while ($row = $result->fetch_assoc()) {
-                $notifications[] = [
-                    'id' => (int)$row['id'],
-                    'type' => $row['type'],
-                    'title' => $row['title'],
-                    'msg' => $row['message'],
-                    'cta' => $row['cta'],
-                    'cta_link' => $row['cta_link'],
-                    'is_read' => (bool)$row['is_read'],
-                    'created_at' => $row['created_at']
-                ];
+                $notifications[] = self::formatRow($row);
             }
             
             return $notifications;
@@ -200,12 +405,11 @@ class NotificationService
     public static function markAsRead(array $input, int $userId): bool
     {
         try {
-
-            $notificationId = $input['notification_id'];
+            $notificationId = (int)$input['notification_id'];
             $conn = Database::getConnection();
             $stmt = $conn->prepare("
                 UPDATE notifications
-                SET is_read = 1
+                SET is_read = 1, read_at = NOW()
                 WHERE id = ? AND user_id = ?
             ");
             
@@ -214,6 +418,26 @@ class NotificationService
             
         } catch (Exception $e) {
             error_log("NotificationService::markAsRead - " . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Mark notification as unread
+     */
+    public static function markAsUnread(int $notificationId, int $userId): bool
+    {
+        try {
+            $conn = Database::getConnection();
+            $stmt = $conn->prepare("
+                UPDATE notifications
+                SET is_read = 0, read_at = NULL
+                WHERE id = ? AND user_id = ?
+            ");
+            $stmt->bind_param("ii", $notificationId, $userId);
+            return $stmt->execute();
+        } catch (Exception $e) {
+            error_log("NotificationService::markAsUnread - " . $e->getMessage());
             return false;
         }
     }
@@ -227,8 +451,8 @@ class NotificationService
             $conn = Database::getConnection();
             $stmt = $conn->prepare("
                 UPDATE notifications
-                SET is_read = 1
-                WHERE user_id = ? AND is_read = 0
+                SET is_read = 1, read_at = NOW()
+                WHERE user_id = ? AND is_read = 0 AND is_archived = 0 AND (snoozed_until IS NULL OR snoozed_until <= NOW())
             ");
             
             $stmt->bind_param("i", $userId);
@@ -236,6 +460,132 @@ class NotificationService
             
         } catch (Exception $e) {
             error_log("NotificationService::markAllAsRead - " . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Archive single notification
+     */
+    public static function archiveOne(int $notificationId, int $userId): bool
+    {
+        try {
+            $conn = Database::getConnection();
+            $stmt = $conn->prepare("
+                UPDATE notifications
+                SET is_archived = 1, archived_at = NOW(), snoozed_until = NULL
+                WHERE id = ? AND user_id = ?
+            ");
+            $stmt->bind_param("ii", $notificationId, $userId);
+            return $stmt->execute();
+        } catch (Exception $e) {
+            error_log("NotificationService::archiveOne - " . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Unarchive single notification
+     */
+    public static function unarchiveOne(int $notificationId, int $userId): bool
+    {
+        try {
+            $conn = Database::getConnection();
+            $stmt = $conn->prepare("
+                UPDATE notifications
+                SET is_archived = 0, archived_at = NULL
+                WHERE id = ? AND user_id = ?
+            ");
+            $stmt->bind_param("ii", $notificationId, $userId);
+            return $stmt->execute();
+        } catch (Exception $e) {
+            error_log("NotificationService::unarchiveOne - " . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Archive all active notifications for user
+     */
+    public static function archiveAll(int $userId): bool
+    {
+        try {
+            $conn = Database::getConnection();
+            $stmt = $conn->prepare("
+                UPDATE notifications
+                SET is_archived = 1, archived_at = NOW(), snoozed_until = NULL
+                WHERE user_id = ? AND is_archived = 0
+            ");
+            $stmt->bind_param("i", $userId);
+            return $stmt->execute();
+        } catch (Exception $e) {
+            error_log("NotificationService::archiveAll - " . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Archive all read notifications for user
+     */
+    public static function archiveRead(int $userId): bool
+    {
+        try {
+            $conn = Database::getConnection();
+            $stmt = $conn->prepare("
+                UPDATE notifications
+                SET is_archived = 1, archived_at = NOW(), snoozed_until = NULL
+                WHERE user_id = ? AND is_archived = 0 AND is_read = 1 AND (snoozed_until IS NULL OR snoozed_until <= NOW())
+            ");
+            $stmt->bind_param("i", $userId);
+            return $stmt->execute();
+        } catch (Exception $e) {
+            error_log("NotificationService::archiveRead - " . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Snooze a notification until a future ISO timestamp
+     */
+    public static function snoozeOne(int $notificationId, int $userId, string $snoozedUntil): bool
+    {
+        try {
+            $dt = new \DateTimeImmutable($snoozedUntil);
+            $secondsAhead = $dt->getTimestamp() - time();
+            if ($secondsAhead <= 0 || $secondsAhead > 31536000) {
+                return false;
+            }
+
+            $conn = Database::getConnection();
+            $stmt = $conn->prepare("
+                UPDATE notifications
+                SET snoozed_until = DATE_ADD(NOW(), INTERVAL ? SECOND), is_archived = 0, archived_at = NULL
+                WHERE id = ? AND user_id = ?
+            ");
+            $stmt->bind_param("iii", $secondsAhead, $notificationId, $userId);
+            return $stmt->execute();
+        } catch (Exception $e) {
+            error_log("NotificationService::snoozeOne - " . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Unsnooze a single notification
+     */
+    public static function unsnoozeOne(int $notificationId, int $userId): bool
+    {
+        try {
+            $conn = Database::getConnection();
+            $stmt = $conn->prepare("
+                UPDATE notifications
+                SET snoozed_until = NULL
+                WHERE id = ? AND user_id = ?
+            ");
+            $stmt->bind_param("ii", $notificationId, $userId);
+            return $stmt->execute();
+        } catch (Exception $e) {
+            error_log("NotificationService::unsnoozeOne - " . $e->getMessage());
             return false;
         }
     }
@@ -250,7 +600,7 @@ class NotificationService
             $stmt = $conn->prepare("
                 SELECT COUNT(*) as count
                 FROM notifications
-                WHERE user_id = ? AND is_read = 0
+                WHERE user_id = ? AND is_read = 0 AND is_archived = 0 AND (snoozed_until IS NULL OR snoozed_until <= NOW())
             ");
             
             $stmt->bind_param("i", $userId);
@@ -575,94 +925,94 @@ class NotificationService
     }
     
     /**
-     * Send KYC complete notification
+     * Send basic KYC completed notification
      */
-    public static function sendKYCCompleteNotification(int $userId): void
+    public static function sendBasicKycCompletedNotification(int $userId): void
     {
-        $title = "KYC Completed!";
-        $message = "Your KYC has been submitted for approval. We will let you know if any error. Meanwhile, start trading now!";
-        
+        $title = "Profile Setup Complete!";
+        $message = "Your basic KYC setup is complete. Visit your profile anytime to manage or complete full identity and address verification.";
+
         self::sendNotification(
             $userId,
             'success',
             $title,
             $message,
             true,
-            'Start Trading',
-            'trade'
-        );
-    }
-    
-    /**
-     * Send KYC approved notification
-     */
-    public static function sendKYCApprovedNotification(int $userId): void
-    {
-        $title = "KYC Verification Approved!";
-        $message = "Your KYC verification has been reviewed and approved by an administrator. You now have full access to trading, deposits, and withdrawals.";
-        
-        self::sendNotification(
-            $userId,
-            'success',
-            $title,
-            $message,
-            true,
-            'Start Trading',
-            'trade'
+            'View Profile',
+            'profile'
         );
     }
 
     /**
-     * Send KYC rejected notification
+     * Send reverification required notification (POI or POA) via queued email + in-app
      */
-    public static function sendKYCRejectedNotification(int $userId, string $kycCategoryCamel = 'all', string $reason = ''): void
+    public static function sendReverificationRequiredNotification(int $userId, string $docType, string $reason = ''): void
     {
-        if ($kycCategoryCamel === 'all') {
-            $title = "KYC Verification Rejected";
-            $message = "Your KYC verification was not approved.";
-            if (!empty($reason)) {
-                $message .= " Reason: " . $reason . ".";
-            }
-            $message .= " Please review and refill your verification details to continue.";
+        $label = ($docType === 'poi') ? 'Proof of Identity' : 'Proof of Address';
+        $ctaLink = ($docType === 'poi') ? 'proof-of-identity' : 'proof-of-address';
 
-            self::sendNotification(
-                $userId,
-                'warning',
-                $title,
-                $message,
-                true,
-                'Refill KYC',
-                'account'
-            );
-            return;
-        }
-
-        $kycCategoryName = str_replace('_', ' ', $kycCategoryCamel);
-        $kycCategoryDash = str_replace('_', '-', $kycCategoryCamel);
-        $page = $kycCategoryDash === 'personal-details' ? 'account' : $kycCategoryDash;
-
-        $title = "Verification Required";
-        $message = "We couldn't verify your $kycCategoryName KYC at this time.";
+        $title = "Action Required: {$label} Reverification";
+        $message = "We need you to reverify your {$label}.";
         if (!empty($reason)) {
-            $message .= " Reason: $reason";
+            $message .= " Reason: {$reason}";
         }
-        $message .= " Please resubmit your documents or contact support.";
-        
+        $message .= " Please log in and resubmit your verification details.";
+
         self::sendNotification(
             $userId,
             'warning',
             $title,
             $message,
             true,
-            'Resubmit Documents',
-            "$page"
+            'Reverify Now',
+            $ctaLink
+        );
+    }
+
+    /**
+     * Send verification approved notification (POI or POA) via queued email + in-app
+     */
+    public static function sendVerificationApprovedNotification(int $userId, string $docType): void
+    {
+        $label = ($docType === 'poi') ? 'Proof of Identity' : 'Proof of Address';
+
+        $title = "{$label} Verified";
+        $message = "Great news! Your {$label} has been verified successfully.";
+
+        self::sendNotification(
+            $userId,
+            'success',
+            $title,
+            $message,
+            true,
+            'View Profile',
+            'profile'
+        );
+    }
+
+    /**
+     * Send tax information requested notification via queued email + in-app
+     */
+    public static function sendTaxInfoRequestedNotification(int $userId): void
+    {
+        $title = "Action Required: Tax Information Requested";
+        $message = "Our compliance team requires you to submit your tax information. Please visit your profile to complete your tax details.";
+
+        self::sendNotification(
+            $userId,
+            'warning',
+            $title,
+            $message,
+            true,
+            'Complete Tax Info',
+            'tax-info'
         );
     }
     
     /**
      * Send password changed notification
      */
-    public static function sendPasswordChangedNotification(int $userId): void
+    public static function sendPasswordChangedNotification(int $userId, bool $sendEmail = true): void
     {
         $title = "Password Changed";
         $message = "Your password was recently changed. If you didn't make this change, please contact support immediately.";
@@ -672,9 +1022,403 @@ class NotificationService
             'info',
             $title,
             $message,
-            true,
+            $sendEmail,
             'View Security',
-            'email-passwords'
+            'change-password'
+        );
+    }
+
+    /**
+     * Send email address changed notification
+     */
+    public static function sendEmailChangedNotification(int $userId, string $newEmail, bool $sendEmail = false): void
+    {
+        $title = "Email Address Updated";
+        $message = "Your account email address was updated to {$newEmail}. If you didn't make this change, please contact support immediately.";
+
+        self::sendNotification(
+            $userId,
+            'info',
+            $title,
+            $message,
+            $sendEmail,
+            'Security Settings',
+            'profile'
+        );
+    }
+
+    /**
+     * Send completed internal transfer notification (Wallet <-> CFDs / Options)
+     */
+    public static function sendTransferNotification(
+        int $userId,
+        string $fromLabel,
+        string $toLabel,
+        float $amount,
+        string $ref,
+        string $ctaText = 'View Portfolio',
+        string $ctaLink = 'portfolio'
+    ): void {
+        $isFromWallet = stripos($fromLabel, 'wallet') !== false;
+        $title = $isFromWallet
+            ? "Transfer to {$toLabel} Completed"
+            : "Transfer from {$fromLabel} Completed";
+        $message = "You transferred $" . number_format($amount, 2) . " from {$fromLabel} to {$toLabel} (Ref: {$ref}).";
+
+        self::sendNotification(
+            $userId,
+            'success',
+            $title,
+            $message,
+            false,
+            $ctaText,
+            $ctaLink
+        );
+    }
+
+    /**
+     * Send new plan activation notification
+     */
+    public static function sendPlanActivatedNotification(
+        int $userId,
+        string $planName,
+        string $planSlug,
+        float $amount,
+        int $durationDays,
+        string $expiresAt
+    ): void {
+        $expiryFormatted = date('M j, Y', strtotime($expiresAt));
+        $dayWord = ($durationDays === 1) ? 'day' : 'days';
+        $title = "{$planName} Plan Activated";
+        $message = "Your {$planName} plan is now active with $" . number_format($amount, 2) . " funded for {$durationDays} {$dayWord} (expires {$expiryFormatted}). You can start your automation bot anytime.";
+
+        self::sendNotification(
+            $userId,
+            'success',
+            $title,
+            $message,
+            true,
+            'Manage Plan',
+            "{$planSlug}-plan"
+        );
+    }
+
+    /**
+     * Send plan top-up notification
+     */
+    public static function sendPlanTopUpNotification(
+        int $userId,
+        string $planName,
+        string $planSlug,
+        float $amount,
+        float $newBalance,
+        string $ref
+    ): void {
+        $title = "{$planName} Plan Top-Up Completed";
+        $message = "You transferred $" . number_format($amount, 2) . " from your Central Wallet to top up your {$planName} plan. New plan balance: $" . number_format($newBalance, 2) . " (Ref: {$ref}).";
+
+        self::sendNotification(
+            $userId,
+            'success',
+            $title,
+            $message,
+            false,
+            'View Plan',
+            "{$planSlug}-plan"
+        );
+    }
+
+    /**
+     * Send expired plan funds withdrawn back to wallet notification
+     */
+    public static function sendPlanWithdrawnNotification(
+        int $userId,
+        string $planName,
+        float $amount,
+        string $ref
+    ): void {
+        $title = "{$planName} Plan Funds Transferred";
+        $message = "$" . number_format($amount, 2) . " from your expired {$planName} plan has been transferred to your Central Wallet (Ref: {$ref}).";
+
+        self::sendNotification(
+            $userId,
+            'success',
+            $title,
+            $message,
+            false,
+            'View Portfolio',
+            'portfolio'
+        );
+    }
+
+    /**
+     * Send plan expired notification
+     */
+    public static function sendPlanExpiredNotification(
+        int $userId,
+        string $planName,
+        string $planSlug,
+        float $remainingBalance
+    ): void {
+        $title = "{$planName} Plan Expired";
+        if ($remainingBalance > 0) {
+            $message = "Your {$planName} plan has completed its duration. Transfer your remaining balance ($" . number_format($remainingBalance, 2) . ") back to your Central Wallet.";
+            $cta = 'Transfer Funds';
+            $ctaLink = 'transfer';
+        } else {
+            $message = "Your {$planName} plan duration has ended.";
+            $cta = 'View Plans';
+            $ctaLink = 'home';
+        }
+
+        self::sendNotification(
+            $userId,
+            'info',
+            $title,
+            $message,
+            true,
+            $cta,
+            $ctaLink
+        );
+    }
+
+    /**
+     * Send automation bot started notification
+     */
+    public static function sendAutomationStartedNotification(
+        int $userId,
+        string $planName,
+        string $marketName,
+        float $maxStake
+    ): void {
+        $title = "{$planName} Bot Started";
+        $message = "Your {$planName} automation bot is now running on {$marketName} with a max stake of $" . number_format($maxStake, 2) . ".";
+
+        self::sendNotification(
+            $userId,
+            'success',
+            $title,
+            $message,
+            false,
+            'Manage Bot',
+            'automate'
+        );
+    }
+
+    /**
+     * Send automation bot resumed notification
+     */
+    public static function sendAutomationResumedNotification(
+        int $userId,
+        string $planName,
+        string $marketName
+    ): void {
+        $title = "{$planName} Bot Resumed";
+        $message = "Your {$planName} automation bot has resumed running on {$marketName}.";
+
+        self::sendNotification(
+            $userId,
+            'info',
+            $title,
+            $message,
+            false,
+            'Manage Bot',
+            'automate'
+        );
+    }
+
+    /**
+     * Send automation bot paused notification
+     */
+    public static function sendAutomationPausedNotification(
+        int $userId,
+        string $planName,
+        string $marketName,
+        ?string $reason = null
+    ): void {
+        if (!empty($reason)) {
+            $title = "{$planName} Bot Paused — Action Required";
+            $message = "Your {$planName} automation bot on {$marketName} was paused: {$reason}";
+            $cta = 'Verify Account';
+            $ctaLink = 'profile';
+        } else {
+            $title = "{$planName} Bot Paused";
+            $message = "Your {$planName} automation bot on {$marketName} has been paused. Resume anytime to continue.";
+            $cta = 'Resume Bot';
+            $ctaLink = 'automate';
+        }
+
+        self::sendNotification(
+            $userId,
+            'warning',
+            $title,
+            $message,
+            false,
+            $cta,
+            $ctaLink
+        );
+    }
+
+    /**
+     * Send automation bot stopped notification
+     */
+    public static function sendAutomationStoppedNotification(
+        int $userId,
+        string $planName,
+        string $marketName,
+        float $realizedProfit = 0.0
+    ): void {
+        $title = "{$planName} Bot Stopped";
+        $message = "Your {$planName} automation bot on {$marketName} has been stopped.";
+        if (abs($realizedProfit) >= 0.01) {
+            $pnlPrefix = ($realizedProfit >= 0) ? '+$' : '-$';
+            $message .= " Session P/L: {$pnlPrefix}" . number_format(abs($realizedProfit), 2) . ".";
+        }
+
+        self::sendNotification(
+            $userId,
+            'info',
+            $title,
+            $message,
+            false,
+            'View Automation',
+            'automate'
+        );
+    }
+
+    /**
+     * Send passkey added notification
+     */
+    public static function sendPasskeyAddedNotification(int $userId, string $deviceName): void
+    {
+        $cleanDevice = trim($deviceName) ?: 'Passkey';
+        $title = "Passkey Added";
+        $message = "A new passkey ({$cleanDevice}) was added to your account for faster, passwordless sign-in.";
+
+        self::sendNotification(
+            $userId,
+            'success',
+            $title,
+            $message,
+            true,
+            'Manage Passkeys',
+            'passkeys'
+        );
+    }
+
+    /**
+     * Send passkey removed notification
+     */
+    public static function sendPasskeyRemovedNotification(int $userId, string $deviceName): void
+    {
+        $cleanDevice = trim($deviceName) ?: 'Passkey';
+        $title = "Passkey Removed";
+        $message = "Passkey ({$cleanDevice}) was removed from your account. If you didn't authorize this, secure your account immediately.";
+
+        self::sendNotification(
+            $userId,
+            'warning',
+            $title,
+            $message,
+            true,
+            'Manage Passkeys',
+            'passkeys'
+        );
+    }
+
+    /**
+     * Send KYC document submission notification (POI or POA)
+     */
+    public static function sendVerificationSubmittedNotification(int $userId, string $docType): void
+    {
+        $label = ($docType === 'poi') ? 'Proof of Identity' : 'Proof of Address';
+        $title = "{$label} Submitted";
+        $message = "We've received your {$label} submission. Our team will review it and notify you once verified.";
+
+        self::sendNotification(
+            $userId,
+            'info',
+            $title,
+            $message,
+            false,
+            'View Profile',
+            'profile'
+        );
+    }
+
+    /**
+     * Send tax information updated notification
+     */
+    public static function sendTaxInfoSubmittedNotification(int $userId): void
+    {
+        $title = "Tax Information Updated";
+        $message = "Your tax information has been saved successfully.";
+
+        self::sendNotification(
+            $userId,
+            'success',
+            $title,
+            $message,
+            false,
+            'View Profile',
+            'profile'
+        );
+    }
+
+    /**
+     * Send financial assessment completed/updated notification
+     */
+    public static function sendFinancialAssessmentCompletedNotification(int $userId, bool $isUpdate = false): void
+    {
+        $title = $isUpdate ? "Financial Assessment Updated" : "Financial Assessment Completed";
+        $message = $isUpdate ? "Your financial assessment details have been updated." : "Your financial assessment is complete.";
+
+        self::sendNotification(
+            $userId,
+            'success',
+            $title,
+            $message,
+            false,
+            'View Profile',
+            'profile'
+        );
+    }
+
+    /**
+     * Send phone number updated notification
+     */
+    public static function sendPhoneUpdatedNotification(int $userId): void
+    {
+        $title = "Phone Number Updated";
+        $message = "Your account phone number has been updated.";
+
+        self::sendNotification(
+            $userId,
+            'info',
+            $title,
+            $message,
+            false,
+            'Phone Settings',
+            'phone-number'
+        );
+    }
+
+    /**
+     * Send referral bonus converted to wallet notification
+     */
+    public static function sendReferralConvertedNotification(int $userId, float $amount): void
+    {
+        $title = "Referral Bonus Credited";
+        $message = "Your referral bonus of $" . number_format($amount, 2) . " has been transferred to your Central Wallet.";
+
+        self::sendNotification(
+            $userId,
+            'success',
+            $title,
+            $message,
+            false,
+            'View Portfolio',
+            'portfolio'
         );
     }
     

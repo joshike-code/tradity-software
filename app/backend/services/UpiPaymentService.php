@@ -5,8 +5,8 @@ error_reporting(E_ALL);
 
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../core/response.php';
-require_once __DIR__ . '/../services/TradeAccountService.php';
-require_once __DIR__ . '/../services/TransactionService.php';
+require_once __DIR__ . '/../core/WebhookHelper.php';
+require_once __DIR__ . '/../services/WalletService.php';
 require_once __DIR__ . '/../services/NotificationService.php';
 require_once __DIR__ . '/../services/ReferralService.php';
 
@@ -19,11 +19,8 @@ class UpiPaymentService
             return Response::error('Invalid amount provided.', 400);
         }
 
-        $account = TradeAccountService::getUserCurrentAccount($user_id);
-        if (!$account) {
-            return Response::error('User trade account not found.', 404);
-        }
-        $account_id = $account['id_hash'];
+        $account_id = 'wallet';
+        $source = !empty($input['source']) ? trim((string)$input['source']) : 'portfolio';
 
         $keys = require(__DIR__ . '/../config/keys.php');
         $platformName = $keys['platform']['name'] ?? '';
@@ -42,20 +39,19 @@ class UpiPaymentService
         $orderId = null;
         $checkoutUrl = null;
         $upiIntent = null;
+        $isEmbeddable = false;
 
         // MODE 1: Gateway Mode (Razorpay API + Webhooks)
-        // If RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are provided, it MUST use the Gateway.
-        // If it fails, it fails (no fallback to manual QR).
         if (!empty($keyId) && !empty($keySecret)) {
             $ch = curl_init('https://api.razorpay.com/v1/payment_links');
-            $callbackUrl = ($keys['platform']['url'] ?? 'http://localhost') . '/payment/callback?method=upi&ref=' . $tx_ref;
+            $callbackUrl = WebhookHelper::buildFrontendCallbackUrl('upi', $tx_ref, $source);
             curl_setopt_array($ch, [
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_POST => true,
                 CURLOPT_POSTFIELDS => json_encode([
                     'amount' => round($inrAmount * 100),
                     'currency' => 'INR',
-                    'description' => 'Deposit to Trade Account ' . $account_id,
+                    'description' => 'Wallet Deposit (' . $tx_ref . ')',
                     'reference_id' => $tx_ref,
                     'notes' => [
                         'user_id' => $user_id,
@@ -70,6 +66,7 @@ class UpiPaymentService
                 CURLOPT_HTTPHEADER => [
                     "Content-Type: application/json"
                 ],
+                CURLOPT_CONNECTTIMEOUT => 5,
                 CURLOPT_TIMEOUT => 15
             ]);
             $raw = curl_exec($ch);
@@ -89,17 +86,13 @@ class UpiPaymentService
 
             $orderId = $orderData['id'] ?? null;
             $checkoutUrl = $orderData['short_url'] ?? null;
+            $isEmbeddable = false;
         }
         // MODE 2: Manual Direct UPI QR Mode
-        // If only RAZORPAY_MERCHANT_UPI is filled (no gateway keys provided), it generates the QR portal.
         else if (!empty($merchantUpi)) {
-            $upiIntent = "upi://pay?pa=" . urlencode($merchantUpi) . "&pn=" . urlencode($platformName) . "&tr=" . urlencode($tx_ref) . "&am=" . $inrAmount . "&cu=INR&tn=" . urlencode("Deposit Account " . $account_id);
-
-            $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
-            $scheme = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on') ? 'https' : 'http';
-            $backendHost = $keys['system']['host_link'] ?? '/app/backend/';
-            $backendHost = '/' . trim($backendHost, '/') . '/';
-            $checkoutUrl = "{$scheme}://{$host}{$backendHost}api/upi-checkout?ref=" . urlencode($tx_ref);
+            $upiIntent = "upi://pay?pa=" . urlencode($merchantUpi) . "&pn=" . urlencode($platformName) . "&tr=" . urlencode($tx_ref) . "&am=" . $inrAmount . "&cu=INR&tn=" . urlencode("Wallet Deposit " . $tx_ref);
+            $checkoutUrl = WebhookHelper::getBackendBaseUrl() . "api/upi-checkout?ref=" . urlencode($tx_ref);
+            $isEmbeddable = true;
         }
         // MODE 3: Neither configured
         else {
@@ -131,7 +124,8 @@ class UpiPaymentService
             'upi_id' => $upi_id,
             'merchant_upi' => $merchantUpi,
             'checkout_url' => $checkoutUrl,
-            'upi_intent' => $upiIntent
+            'upi_intent' => $upiIntent,
+            'embeddable' => $isEmbeddable
         ]);
     }
 
@@ -257,12 +251,12 @@ class UpiPaymentService
 
         self::fulfillPayment($payment, $verifiedAmount, $tx_ref);
 
-        $account = TradeAccountService::getAccountById($payment['user_id'], $payment['account']);
+        $walletBalance = WalletService::getBalance((int)$payment['user_id']);
         return Response::success([
             'message' => 'UPI payment confirmed and balance updated',
             'status' => 'success',
             'amount' => $verifiedAmount,
-            'balance' => $account['balance'],
+            'balance' => $walletBalance,
             'tx_ref' => $tx_ref
         ]);
     }
@@ -280,24 +274,9 @@ class UpiPaymentService
             $upStmt->execute();
             $upStmt->close();
 
-            $updateBalanceSql = "UPDATE accounts SET balance = balance + ? WHERE id_hash = ?";
-            $balanceStmt = $conn->prepare($updateBalanceSql);
-            $balanceStmt->bind_param("ds", $amount, $payment['account']);
-            $balanceStmt->execute();
-            $balanceStmt->close();
-
-            $account = TradeAccountService::getAccountById($payment['user_id'], $payment['account']);
-            NotificationService::sendDepositApprovedNotification($payment['user_id'], $amount, 'USD');
-
-            TransactionService::createTransaction(
-                $payment['user_id'],
-                $payment['account'],
-                'wallet',
-                'deposit',
-                $tx_ref,
-                "+" . $amount,
-                $account['balance']
-            );
+            WalletService::credit((int)$payment['user_id'], $amount, $tx_ref, 'deposit', true);
+            NotificationService::sendDepositApprovedNotification((int)$payment['user_id'], $amount, 'USD');
+            ReferralService::handleReferralBonus((string)$payment['user_id'], $amount, $tx_ref);
 
             $conn->commit();
             return true;
@@ -310,12 +289,17 @@ class UpiPaymentService
     public static function handleRazorpayWebhook()
     {
         $rawPayload = file_get_contents("php://input");
-        $signature = $_SERVER['HTTP_X_RAZORPAY_SIGNATURE'] ?? '';
+        $signature = WebhookHelper::getHeader('X-Razorpay-Signature');
         $keys = require(__DIR__ . '/../config/keys.php');
         $secret = $keys['razorpay']['webhook_secret'] ?? '';
 
         // Validate HMAC-SHA256 signature
-        if (!empty($secret) && !empty($signature)) {
+        if (!empty($secret)) {
+            if (empty($signature)) {
+                http_response_code(401);
+                echo json_encode(['error' => 'Missing signature']);
+                exit;
+            }
             $expectedSignature = hash_hmac('sha256', $rawPayload, $secret);
             if (!hash_equals($expectedSignature, $signature)) {
                 http_response_code(401);
@@ -329,11 +313,12 @@ class UpiPaymentService
             Response::error('Invalid event payload', 400);
         }
 
-        if ($event['event'] === 'order.paid' || $event['event'] === 'payment.captured') {
-            $entity = $event['payload']['payment']['entity'] ?? ($event['payload']['order']['entity'] ?? []);
-            $tx_ref = $entity['notes']['tx_ref'] ?? ($entity['receipt'] ?? null);
-            $amount = isset($entity['amount']) ? ($entity['amount'] / 100) : null;
-
+        if (in_array($event['event'], ['order.paid', 'payment.captured', 'payment_link.paid'], true)) {
+            $entity = $event['payload']['payment']['entity']
+                ?? ($event['payload']['payment_link']['entity']
+                ?? ($event['payload']['order']['entity'] ?? []));
+            $tx_ref = $entity['notes']['tx_ref'] ?? ($entity['reference_id'] ?? ($entity['receipt'] ?? null));
+            // Razorpay amount is in INR paise; preserve stored USD payment amount when converting back or use original
             if ($tx_ref) {
                 $conn = Database::getConnection();
                 $stmt = $conn->prepare("SELECT id, user_id, account, amount, status FROM payments WHERE tx_ref = ? LIMIT 1");
@@ -343,8 +328,7 @@ class UpiPaymentService
                 $stmt->close();
 
                 if ($payment && $payment['status'] !== 'success') {
-                    $actualAmount = $amount ?? $payment['amount'];
-                    self::fulfillPayment($payment, $actualAmount, $tx_ref);
+                    self::fulfillPayment($payment, floatval($payment['amount']), $tx_ref);
                 }
             }
         }

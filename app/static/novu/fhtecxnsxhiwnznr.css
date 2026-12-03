@@ -1,0 +1,753 @@
+.fhtecxnsxhiwnznr {
+  --nv-color-background: oklch(from #FCFCFC l c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-foreground: oklch(from #1A1523 l c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary: oklch(from var(--theme-color-main) l c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-foreground: oklch(from white l c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary: oklch(from #FFFFFF l c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-foreground: oklch(from #646464 l c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-counter: oklch(from #FB3748 l c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-counter-foreground: oklch(from white l c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-shadow: oklch(from rgb(0, 0, 0) l c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-ring: oklch(from #E1E4EA l c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-stripes: oklch(from #FF9A68 l c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-high: oklch(from #FB3748 l c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-medium: oklch(from #FF8447 l c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-low: oklch(from transparent l c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-high-alpha-25: oklch(from #FB3748 l c h / 0.025);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-high-alpha-50: oklch(from #FB3748 l c h / 0.05);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-high-alpha-100: oklch(from #FB3748 l c h / 0.1);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-high-alpha-200: oklch(from #FB3748 l c h / 0.2);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-high-alpha-300: oklch(from #FB3748 l c h / 0.3);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-high-alpha-400: oklch(from #FB3748 l c h / 0.4);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-high-alpha-500: oklch(from #FB3748 l c h / 0.5);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-high-alpha-600: oklch(from #FB3748 l c h / 0.6);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-high-alpha-700: oklch(from #FB3748 l c h / 0.7);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-high-alpha-800: oklch(from #FB3748 l c h / 0.8);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-high-alpha-900: oklch(from #FB3748 l c h / 0.9);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-medium-alpha-25: oklch(from #FF8447 l c h / 0.025);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-medium-alpha-50: oklch(from #FF8447 l c h / 0.05);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-medium-alpha-100: oklch(from #FF8447 l c h / 0.1);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-medium-alpha-200: oklch(from #FF8447 l c h / 0.2);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-medium-alpha-300: oklch(from #FF8447 l c h / 0.3);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-medium-alpha-400: oklch(from #FF8447 l c h / 0.4);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-medium-alpha-500: oklch(from #FF8447 l c h / 0.5);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-medium-alpha-600: oklch(from #FF8447 l c h / 0.6);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-medium-alpha-700: oklch(from #FF8447 l c h / 0.7);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-medium-alpha-800: oklch(from #FF8447 l c h / 0.8);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-medium-alpha-900: oklch(from #FF8447 l c h / 0.9);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-low-alpha-25: oklch(from transparent l c h / 0.025);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-low-alpha-50: oklch(from transparent l c h / 0.05);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-low-alpha-100: oklch(from transparent l c h / 0.1);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-low-alpha-200: oklch(from transparent l c h / 0.2);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-low-alpha-300: oklch(from transparent l c h / 0.3);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-low-alpha-400: oklch(from transparent l c h / 0.4);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-low-alpha-500: oklch(from transparent l c h / 0.5);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-low-alpha-600: oklch(from transparent l c h / 0.6);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-low-alpha-700: oklch(from transparent l c h / 0.7);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-low-alpha-800: oklch(from transparent l c h / 0.8);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-severity-low-alpha-900: oklch(from transparent l c h / 0.9);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-background-alpha-25: oklch(from #FCFCFC l c h / 0.025);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-background-alpha-50: oklch(from #FCFCFC l c h / 0.05);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-background-alpha-100: oklch(from #FCFCFC l c h / 0.1);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-background-alpha-200: oklch(from #FCFCFC l c h / 0.2);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-background-alpha-300: oklch(from #FCFCFC l c h / 0.3);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-background-alpha-400: oklch(from #FCFCFC l c h / 0.4);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-background-alpha-500: oklch(from #FCFCFC l c h / 0.5);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-background-alpha-600: oklch(from #FCFCFC l c h / 0.6);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-background-alpha-700: oklch(from #FCFCFC l c h / 0.7);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-background-alpha-800: oklch(from #FCFCFC l c h / 0.8);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-background-alpha-900: oklch(from #FCFCFC l c h / 0.9);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-foreground-alpha-25: oklch(from #1A1523 l c h / 0.025);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-foreground-alpha-50: oklch(from #1A1523 l c h / 0.05);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-foreground-alpha-100: oklch(from #1A1523 l c h / 0.1);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-foreground-alpha-200: oklch(from #1A1523 l c h / 0.2);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-foreground-alpha-300: oklch(from #1A1523 l c h / 0.3);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-foreground-alpha-400: oklch(from #1A1523 l c h / 0.4);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-foreground-alpha-500: oklch(from #1A1523 l c h / 0.5);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-foreground-alpha-600: oklch(from #1A1523 l c h / 0.6);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-foreground-alpha-700: oklch(from #1A1523 l c h / 0.7);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-foreground-alpha-800: oklch(from #1A1523 l c h / 0.8);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-foreground-alpha-900: oklch(from #1A1523 l c h / 0.9);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-25: oklch(from var(--theme-color-main) min(1, calc(l + 0.475 * (1 - l))) c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-50: oklch(from var(--theme-color-main) min(1, calc(l + 0.45 * (1 - l))) c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-100: oklch(from var(--theme-color-main) min(1, calc(l + 0.4 * (1 - l))) c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-200: oklch(from var(--theme-color-main) min(1, calc(l + 0.3 * (1 - l))) c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-300: oklch(from var(--theme-color-main) min(1, calc(l + 0.2 * (1 - l))) c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-400: oklch(from var(--theme-color-main) min(1, calc(l + 0.1 * (1 - l))) c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-500: oklch(from var(--theme-color-main) l c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-600: oklch(from var(--theme-color-main) max(0, calc(l * (1 + -0.1))) c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-700: oklch(from var(--theme-color-main) max(0, calc(l * (1 + -0.2))) c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-800: oklch(from var(--theme-color-main) max(0, calc(l * (1 + -0.3))) c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-900: oklch(from var(--theme-color-main) max(0, calc(l * (1 + -0.4))) c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-alpha-25: oklch(from var(--theme-color-main) l c h / 0.025);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-alpha-50: oklch(from var(--theme-color-main) l c h / 0.05);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-alpha-100: oklch(from var(--theme-color-main) l c h / 0.1);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-alpha-200: oklch(from var(--theme-color-main) l c h / 0.2);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-alpha-300: oklch(from var(--theme-color-main) l c h / 0.3);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-alpha-400: oklch(from var(--theme-color-main) l c h / 0.4);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-alpha-500: oklch(from var(--theme-color-main) l c h / 0.5);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-alpha-600: oklch(from var(--theme-color-main) l c h / 0.6);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-alpha-700: oklch(from var(--theme-color-main) l c h / 0.7);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-alpha-800: oklch(from var(--theme-color-main) l c h / 0.8);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-alpha-900: oklch(from var(--theme-color-main) l c h / 0.9);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-foreground-alpha-25: oklch(from white l c h / 0.025);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-foreground-alpha-50: oklch(from white l c h / 0.05);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-foreground-alpha-100: oklch(from white l c h / 0.1);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-foreground-alpha-200: oklch(from white l c h / 0.2);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-foreground-alpha-300: oklch(from white l c h / 0.3);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-foreground-alpha-400: oklch(from white l c h / 0.4);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-foreground-alpha-500: oklch(from white l c h / 0.5);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-foreground-alpha-600: oklch(from white l c h / 0.6);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-foreground-alpha-700: oklch(from white l c h / 0.7);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-foreground-alpha-800: oklch(from white l c h / 0.8);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-primary-foreground-alpha-900: oklch(from white l c h / 0.9);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-25: oklch(from #FFFFFF min(1, calc(l + 0.475 * (1 - l))) c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-50: oklch(from #FFFFFF min(1, calc(l + 0.45 * (1 - l))) c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-100: oklch(from #FFFFFF min(1, calc(l + 0.4 * (1 - l))) c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-200: oklch(from #FFFFFF min(1, calc(l + 0.3 * (1 - l))) c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-300: oklch(from #FFFFFF min(1, calc(l + 0.2 * (1 - l))) c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-400: oklch(from #FFFFFF min(1, calc(l + 0.1 * (1 - l))) c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-500: oklch(from #FFFFFF l c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-600: oklch(from #FFFFFF max(0, calc(l * (1 + -0.1))) c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-700: oklch(from #FFFFFF max(0, calc(l * (1 + -0.2))) c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-800: oklch(from #FFFFFF max(0, calc(l * (1 + -0.3))) c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-900: oklch(from #FFFFFF max(0, calc(l * (1 + -0.4))) c h);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-alpha-25: oklch(from #FFFFFF l c h / 0.025);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-alpha-50: oklch(from #FFFFFF l c h / 0.05);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-alpha-100: oklch(from #FFFFFF l c h / 0.1);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-alpha-200: oklch(from #FFFFFF l c h / 0.2);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-alpha-300: oklch(from #FFFFFF l c h / 0.3);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-alpha-400: oklch(from #FFFFFF l c h / 0.4);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-alpha-500: oklch(from #FFFFFF l c h / 0.5);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-alpha-600: oklch(from #FFFFFF l c h / 0.6);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-alpha-700: oklch(from #FFFFFF l c h / 0.7);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-alpha-800: oklch(from #FFFFFF l c h / 0.8);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-alpha-900: oklch(from #FFFFFF l c h / 0.9);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-foreground-alpha-25: oklch(from #646464 l c h / 0.025);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-foreground-alpha-50: oklch(from #646464 l c h / 0.05);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-foreground-alpha-100: oklch(from #646464 l c h / 0.1);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-foreground-alpha-200: oklch(from #646464 l c h / 0.2);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-foreground-alpha-300: oklch(from #646464 l c h / 0.3);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-foreground-alpha-400: oklch(from #646464 l c h / 0.4);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-foreground-alpha-500: oklch(from #646464 l c h / 0.5);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-foreground-alpha-600: oklch(from #646464 l c h / 0.6);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-foreground-alpha-700: oklch(from #646464 l c h / 0.7);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-foreground-alpha-800: oklch(from #646464 l c h / 0.8);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-secondary-foreground-alpha-900: oklch(from #646464 l c h / 0.9);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-neutral-alpha-25: oklch(from #525252 l c h / 0.025);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-neutral-alpha-50: oklch(from #525252 l c h / 0.05);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-neutral-alpha-100: oklch(from #525252 l c h / 0.1);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-neutral-alpha-200: oklch(from #525252 l c h / 0.2);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-neutral-alpha-300: oklch(from #525252 l c h / 0.3);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-neutral-alpha-400: oklch(from #525252 l c h / 0.4);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-neutral-alpha-500: oklch(from #525252 l c h / 0.5);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-neutral-alpha-600: oklch(from #525252 l c h / 0.6);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-neutral-alpha-700: oklch(from #525252 l c h / 0.7);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-neutral-alpha-800: oklch(from #525252 l c h / 0.8);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-color-neutral-alpha-900: oklch(from #525252 l c h / 0.9);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-font-size-xs: calc(1rem * 0.65625);
+  --nv-line-height-xs: calc(1rem * 0.65625 * 1.33);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-font-size-sm: calc(1rem * 0.765625);
+  --nv-line-height-sm: calc(1rem * 0.765625 * 1.33);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-font-size-base: calc(1rem * 0.875);
+  --nv-line-height-base: calc(1rem * 0.875 * 1.33);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-font-size-lg: calc(1rem * 0.984375);
+  --nv-line-height-lg: calc(1rem * 0.984375 * 1.33);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-font-size-xl: calc(1rem * 1.09375);
+  --nv-line-height-xl: calc(1rem * 1.09375 * 1.33);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-font-size-2xl: calc(1rem * 1.3125);
+  --nv-line-height-2xl: calc(1rem * 1.3125 * 1.33);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-font-size-3xl: calc(1rem * 1.640625);
+  --nv-line-height-3xl: calc(1rem * 1.640625 * 1.33);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-font-size-4xl: calc(1rem * 1.96875);
+  --nv-line-height-4xl: calc(1rem * 1.96875 * 1.33);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-radius-none: 0px;
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-radius-xs: calc(0.375rem * 0.333);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-radius-sm: calc(0.375rem * 0.667);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-radius-md: calc(0.375rem * 1);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-radius-lg: calc(0.375rem * 1.333);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-radius-xl: calc(0.375rem * 2);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-radius-2xl: calc(0.375rem * 2.667);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-radius-3xl: calc(0.375rem * 4);
+}
+
+.fhtecxnsxhiwnznr {
+  --nv-radius-full: 9999px;
+}
+
+.novu-css-dlefmxbv {
+  display: none;
+}
+
+.novu-css-nrvvvprv {
+  background-color: #FFF;
+}
+
+.novu-css-fkyileis {
+  z-index: 10000;
+}
+
+.novu-css-axwestjf {
+  z-index: 10002;
+}
+
+.novu-css-bhfwndkn {
+  z-index: 10001;
+  min-width: 240px;
+  padding: 8px;
+}
+
+.novu-css-mmoarpeq {
+  padding: 14px;
+  font-size: 15px;
+  gap: 12px;
+  border-radius: 10px;
+  min-height: 48px;
+}
+
+.novu-css-aitbjprc {
+  min-width: 40px;
+  min-height: 40px;
+}
+
+.novu-css-antvmlqe {
+  width: 22px;
+  height: 22px;
+}
+
+.novu-css-ddawzeee {
+  z-index: 10001;
+}
+
+.novu-css-auvrbina {
+  z-index: 10001;
+  min-width: 260px;
+  padding: 8px;
+}
+
+.novu-css-cpcmyvte {
+  padding: 14px;
+  font-size: 1rem;
+  gap: 12px;
+  border-radius: 10px;
+  min-height: 48px;
+}
+
+.novu-css-qakbghpb {
+  font-size: 1rem;
+}
+
+.novu-css-dlsrvegb {
+  padding: 8px 10px;
+  border-radius: 8px;
+}
+
+.novu-css-nuihexir {
+  font-size: 17px;
+}
+
+.novu-css-ibptzpug {
+  z-index: 10001;
+}
+
+.novu-css-mnpcggbw {
+  display: none;
+}
+
+.novu-css-axwhszpf {
+  width: 20px;
+  height: 20px;
+}
+
+.novu-css-upyrqdic {
+  width: 20px;
+  height: 20px;
+}
+
+.novu-css-hwuahmtd {
+  width: 18px;
+  height: 18px;
+}

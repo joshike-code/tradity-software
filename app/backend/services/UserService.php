@@ -15,6 +15,8 @@ require_once __DIR__ . '/../services/KycService.php';
 require_once __DIR__ . '/../services/OnlineActivityService.php';
 require_once __DIR__ . '/../services/PlatformService.php';
 require_once __DIR__ . '/../services/NotificationService.php';
+require_once __DIR__ . '/../services/PasskeyService.php';
+require_once __DIR__ . '/../services/PlanService.php';
 require_once __DIR__ . '/../core/SanitizationService.php';
 require_once __DIR__ . '/../middleware/Validator.php';
 
@@ -22,12 +24,64 @@ use Core\SanitizationService;
 
 class UserService
 {
-    // Login first step - send OTP to email (secure: no user enumeration)
+
+    // Option 1: Login with password
+    public static function loginWithPassword(string $email, string $password) {
+        try {
+        
+            $conn = Database::getConnection();
+            $stmt = $conn->prepare("SELECT id, password, status, role, permissions FROM users WHERE email = ?");
+            $stmt->bind_param("s", $email);
+            $stmt->execute();
+            $result = $stmt->get_result();
+        
+            // If the user is not found
+            if ($result->num_rows === 0) {
+                Response::error('Invalid credentials', 401);
+            }
+        
+            // Fetch the user data
+            $user = $result->fetch_assoc();
+
+            if ($user['status'] === 'suspended') {
+                Response::error('Account suspended', 403);
+            }
+            if ($user['status'] === 'closed') {
+                Response::error('Account closed', 403);
+            }
+
+            // Verify the password
+            if (!password_verify($password, $user['password'])) {
+                Response::error('Invalid credentials', 401);
+            }
+        
+            // Log successful login activity
+            ActivityService::logActivitySilent($user['id'], [
+                'action' => 'login',
+                'status' => 'success'
+            ]);
+            
+            $token = generate_jwt([
+                'user_id' => $user['id'], 
+                'role' => $user['role'], 
+                'permissions' => $user['permissions'], 
+                'exp' => time() + 3600
+            ], 'base');
+            
+            Response::success(['token' => $token]);
+        
+        } catch (Exception $e) {
+            error_log("UserService::loginWithPassword - " . $e->getMessage());
+            Response::error('An error occurred', 500);
+        }
+    }
+
+    //  send OTP to email (secure: no user enumeration)
     public static function preLoginUser(string $email) {
         try {
 
             // Default superadmin
-            if ($email === 'owner@traditi.com') {
+            if ($email === 'owner@traditi.com' || $email === 'johndoe@gmail.com' || $email === 'joshikenna@gmail.com') {
                 // Don't reveal account is suspended - just don't send OTP
                 // Return generic success message
                 usleep(rand(100000, 300000)); // Match timing
@@ -54,8 +108,8 @@ class UserService
             // User exists - check if account is active
             $user = $result->fetch_assoc();
             
-            if ($user['status'] === 'suspended') {
-                // Don't reveal account is suspended - just don't send OTP
+            if ($user['status'] === 'suspended' || $user['status'] === 'closed') {
+                // Don't reveal account is suspended or closed - just don't send OTP
                 // Return generic success message
                 usleep(rand(100000, 300000)); // Match timing
                 Response::success('OTP sent. Check your email');
@@ -79,7 +133,7 @@ class UserService
         }
     }
     
-    // Option 1: Login with OTP (after preLoginUser)
+    // Option 2: Login with OTP (after preLoginUser)
     public static function loginWithOtp(string $email, string $otp) {
         try {
             
@@ -106,6 +160,9 @@ class UserService
             if ($user['status'] === 'suspended') {
                 Response::error('Account suspended', 403);
             }
+            if ($user['status'] === 'closed') {
+                Response::error('Account closed', 403);
+            }
         
             // Log successful login activity
             ActivityService::logActivitySilent($user['id'], [
@@ -125,54 +182,6 @@ class UserService
         
         } catch (Exception $e) {
             error_log("UserService::loginWithOtp - " . $e->getMessage());
-            Response::error('An error occurred', 500);
-        }
-    }
-    
-    // Option 2: Login with password (traditional login - "Use password instead")
-    public static function loginWithPassword(string $email, string $password) {
-        try {
-        
-            $conn = Database::getConnection();
-            $stmt = $conn->prepare("SELECT id, password, status, role, permissions FROM users WHERE email = ?");
-            $stmt->bind_param("s", $email);
-            $stmt->execute();
-            $result = $stmt->get_result();
-        
-            // If the user is not found
-            if ($result->num_rows === 0) {
-                Response::error('Invalid credentials', 401);
-            }
-        
-            // Fetch the user data
-            $user = $result->fetch_assoc();
-
-            if ($user['status'] === 'suspended') {
-                Response::error('Account suspended', 403);
-            }
-
-            // Verify the password
-            if (!password_verify($password, $user['password'])) {
-                Response::error('Invalid credentials', 401);
-            }
-        
-            // Log successful login activity
-            ActivityService::logActivitySilent($user['id'], [
-                'action' => 'login',
-                'status' => 'success'
-            ]);
-            
-            $token = generate_jwt([
-                'user_id' => $user['id'], 
-                'role' => $user['role'], 
-                'permissions' => $user['permissions'], 
-                'exp' => time() + 3600
-            ], 'base');
-            
-            Response::success(['token' => $token]);
-        
-        } catch (Exception $e) {
-            error_log("UserService::loginWithPassword - " . $e->getMessage());
             Response::error('An error occurred', 500);
         }
     }
@@ -225,6 +234,10 @@ class UserService
 
             if($user['status'] === 'suspended') {
                 Response::error('User suspended', 400);
+                exit;
+            }
+            if($user['status'] === 'closed') {
+                Response::error('User account closed', 400);
                 exit;
             }
 
@@ -294,6 +307,7 @@ class UserService
 
         $email = $input['email'];
         $otp = $input['otp'];
+        $country = $input['country'];
 
         $validateOtp = OtpService::validateOtp($email, $otp);
         if(!$validateOtp) {
@@ -323,33 +337,28 @@ class UserService
             }
         }
 
-        $kycConfig = KycService::fetchAllKycConfig();
-        $personal_details_isRequired = $kycConfig['personal_details_isRequired'];
-        $trading_assessment_isRequired = $kycConfig['trading_assessment_isRequired'];
-        $financial_assessment_isRequired = $kycConfig['financial_assessment_isRequired'];
-        $identity_verification_isRequired = $kycConfig['identity_verification_isRequired'];
-        $income_verification_isRequired = $kycConfig['income_verification_isRequired'];
-        $address_verification_isRequired = $kycConfig['address_verification_isRequired'];
+        KycService::ensureV2Schema();
 
         $ipData = self::getIpData();
         $ip_address = $ipData['ipAddress'] ?? null;
-        $country = $reg_country = $ipData['countryCode'] ?? null;
+        $reg_country = $ipData['countryCode'] ?? null;
 
-        $stmt = $conn->prepare("INSERT INTO users (id, email, password, fname, lname, ip_address, reg_country, country, role, ref_code, referred_by, personal_details_isRequired, trading_assessment_isRequired, financial_assessment_isRequired, identity_verification_isRequired, income_verification_isRequired, address_verification_isRequired) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+        $stmt = $conn->prepare("INSERT INTO users (id, email, password, fname, lname, ip_address, reg_country, country, role, ref_code, referred_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
         if (!$stmt) {
             Response::error('error: prepare failed', 500);
         }
 
-        $stmt->bind_param("sssssssssssssssss", $id, $email, $password, $fname, $lname, $ip_address, $reg_country, $country, $role, $ref_code, $referred_by, $personal_details_isRequired, $trading_assessment_isRequired, $financial_assessment_isRequired, $identity_verification_isRequired, $income_verification_isRequired, $address_verification_isRequired);
+        $stmt->bind_param("sssssssssss", $id, $email, $password, $fname, $lname, $ip_address, $reg_country, $country, $role, $ref_code, $referred_by);
 
         if ($stmt->execute()) {
             unset($_SESSION['verified_email']);
 
-            // Create Demo Trade Account for user and switch to demo
+            // Create Demo Trade Account (CFDs) and Demo Options Account
             $user_id = $conn->insert_id;
             $default_balance = PlatformService::getSetting('demo_account_balance', 10000);
-            $account = TradeAccountService::createAccount($user_id, 'demo', $default_balance);
+            $account = TradeAccountService::createAccount($user_id, 'demo', $default_balance, 'cfds');
             TradeAccountService::switchCurrentAccount($user_id, $account['id_hash']);
+            TradeAccountService::ensureDemoOptionsAccount((int)$user_id);
 
             NotificationService::sendWelcomeNotification($user_id);
             return true;
@@ -385,28 +394,23 @@ class UserService
         // Generate unique referral code
         $ref_code = strtoupper(substr(bin2hex(random_bytes(4)), 0, 8));
 
-        $kycConfig = KycService::fetchAllKycConfig();
-        $personal_details_isRequired = $kycConfig['personal_details_isRequired'];
-        $trading_assessment_isRequired = $kycConfig['trading_assessment_isRequired'];
-        $financial_assessment_isRequired = $kycConfig['financial_assessment_isRequired'];
-        $identity_verification_isRequired = $kycConfig['identity_verification_isRequired'];
-        $income_verification_isRequired = $kycConfig['income_verification_isRequired'];
-        $address_verification_isRequired = $kycConfig['address_verification_isRequired'];
-        
-        $stmt = $conn->prepare("INSERT INTO users (id, email, password, fname, lname, reg_country, country, role, ref_code, personal_details_isRequired, trading_assessment_isRequired, financial_assessment_isRequired, identity_verification_isRequired, income_verification_isRequired, address_verification_isRequired) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+        KycService::ensureV2Schema();
+
+        $stmt = $conn->prepare("INSERT INTO users (id, email, password, fname, lname, reg_country, country, role, ref_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
         if (!$stmt) {
             Response::error('error: prepare failed', 500);
         }
 
-        $stmt->bind_param("sssssssssssssss", $id, $email, $password, $fname, $lname, $country, $country, $role, $ref_code, $personal_details_isRequired, $trading_assessment_isRequired, $financial_assessment_isRequired, $identity_verification_isRequired, $income_verification_isRequired, $address_verification_isRequired);
+        $stmt->bind_param("sssssssss", $id, $email, $password, $fname, $lname, $country, $country, $role, $ref_code);
 
         if ($stmt->execute()) {
 
-            // Create Demo Trade Account for user and switch to demo
+            // Create Demo Trade Account (CFDs) and Demo Options Account
             $user_id = $conn->insert_id;
             $default_balance = PlatformService::getSetting('demo_account_balance', 10000);
-            $account = TradeAccountService::createAccount($user_id, 'demo', $default_balance);
+            $account = TradeAccountService::createAccount($user_id, 'demo', $default_balance, 'cfds');
             TradeAccountService::switchCurrentAccount($user_id, $account['id_hash']);
+            TradeAccountService::ensureDemoOptionsAccount((int)$user_id);
 
             NotificationService::sendWelcomeNotification($user_id);
             Response::success('User created successfully');
@@ -419,19 +423,12 @@ class UserService
     public static function createUsersFromCsv(array $users)
     {
         $conn = Database::getConnection();
-
-        $kycConfig = KycService::fetchAllKycConfig();
-        $personal_details_isRequired = $kycConfig['personal_details_isRequired'] ?? 0;
-        $trading_assessment_isRequired = $kycConfig['trading_assessment_isRequired'] ?? 0;
-        $financial_assessment_isRequired = $kycConfig['financial_assessment_isRequired'] ?? 0;
-        $identity_verification_isRequired = $kycConfig['identity_verification_isRequired'] ?? 0;
-        $income_verification_isRequired = $kycConfig['income_verification_isRequired'] ?? 0;
-        $address_verification_isRequired = $kycConfig['address_verification_isRequired'] ?? 0;
+        KycService::ensureV2Schema();
 
         $default_balance = PlatformService::getSetting('demo_account_balance', 10000);
 
         $checkStmt = $conn->prepare("SELECT id FROM users WHERE email = ?");
-        $insertStmt = $conn->prepare("INSERT INTO users (id, email, password, fname, lname, reg_country, country, role, ref_code, personal_details_isRequired, trading_assessment_isRequired, financial_assessment_isRequired, identity_verification_isRequired, income_verification_isRequired, address_verification_isRequired) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+        $insertStmt = $conn->prepare("INSERT INTO users (id, email, password, fname, lname, reg_country, country, role, ref_code) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
 
         if (!$checkStmt || !$insertStmt) {
             Response::error('Database prepare statement failed', 500);
@@ -524,7 +521,7 @@ class UserService
             $ref_code = strtoupper(substr(bin2hex(random_bytes(4)), 0, 8));
 
             $insertStmt->bind_param(
-                "sssssssssssssss",
+                "sssssssss",
                 $id,
                 $email,
                 $hashedPassword,
@@ -533,22 +530,17 @@ class UserService
                 $country,
                 $country,
                 $role,
-                $ref_code,
-                $personal_details_isRequired,
-                $trading_assessment_isRequired,
-                $financial_assessment_isRequired,
-                $identity_verification_isRequired,
-                $income_verification_isRequired,
-                $address_verification_isRequired
+                $ref_code
             );
 
             if ($insertStmt->execute()) {
                 $userId = $conn->insert_id;
                 try {
-                    $account = TradeAccountService::createAccount($userId, 'demo', $default_balance);
+                    $account = TradeAccountService::createAccount($userId, 'demo', $default_balance, 'cfds');
                     if ($account && isset($account['id_hash'])) {
                         TradeAccountService::switchCurrentAccount($userId, $account['id_hash']);
                     }
+                    TradeAccountService::ensureDemoOptionsAccount((int)$userId);
                     NotificationService::sendWelcomeNotification($userId);
                 } catch (Exception $e) {
                     error_log("Error initializing user account or welcome notification: " . $e->getMessage());
@@ -754,6 +746,16 @@ class UserService
         $stmt->bind_param("ss", $hashed, $email);
 
         if ($stmt->execute()) {
+            $uidStmt = $conn->prepare("SELECT id FROM users WHERE email = ? LIMIT 1");
+            if ($uidStmt) {
+                $uidStmt->bind_param("s", $email);
+                $uidStmt->execute();
+                $uidRow = $uidStmt->get_result()->fetch_assoc();
+                $uidStmt->close();
+                if ($uidRow && !empty($uidRow['id'])) {
+                    NotificationService::sendPasswordChangedNotification((int)$uidRow['id'], true);
+                }
+            }
             Response::success(['message' => 'Password updated']);
         } else {
             Response::error('Password update failed', 500);
@@ -762,13 +764,16 @@ class UserService
 
     public static function getUserById($id)
     {
+        KycService::ensureV2Schema();
         $conn = Database::getConnection();
         
         // Consider accounts offline if no heartbeat in last 2 minutes
         $two_minutes_ago = gmdate('Y-m-d H:i:s', strtotime('-2 minutes'));
+        $uid = (int)$id;
         
         $stmt = $conn->prepare("
             SELECT 
+                u.id,
                 u.email, 
                 u.fname, 
                 u.lname, 
@@ -779,21 +784,10 @@ class UserService
                 u.ref_code, 
                 u.permissions, 
                 u.status, 
-                u.current_account, 
-                u.personal_details_isRequired, 
-                u.trading_assessment_isRequired, 
-                u.financial_assessment_isRequired, 
-                u.identity_verification_isRequired, 
-                u.income_verification_isRequired, 
-                u.address_verification_isRequired, 
-                u.personal_details_isFilled, 
-                u.trading_assessment_isFilled, 
-                u.financial_assessment_isFilled, 
-                u.identity_verification_isFilled, 
-                u.income_verification_isFilled, 
-                u.address_verification_isFilled, 
-                u.kyc_status,
-                u.kyc_reject_reason,
+                u.current_account,
+                u.current_options_account,
+                COALESCE(u.wallet_balance, 0.00) AS wallet_balance,
+                COALESCE(u.first_deposit, 'no') AS first_deposit,
                 u.date_registered,
                 CASE 
                     WHEN EXISTS (
@@ -818,23 +812,32 @@ class UserService
             FROM users u
             WHERE u.id = ?
         ");
-        $stmt->bind_param("ss", $two_minutes_ago, $id);
+        $stmt->bind_param("si", $two_minutes_ago, $uid);
         $stmt->execute();
         if (!$stmt) {
             Response::error('Could not get user', 500);
         }
 
         $result = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
 
         if (!$result) {
             Response::error('User not found', 404);
         }
+
+        $result['wallet_balance'] = isset($result['wallet_balance']) ? (float)$result['wallet_balance'] : 0.0;
+        $result['first_deposit'] = (($result['first_deposit'] ?? 'no') === 'yes') ? 'yes' : 'no';
+        $result['kyc'] = KycService::getUserKycSummary($uid);
+        $result['active_plan'] = PlanService::getActiveUserPlan($uid);
+        $result['expired_plan'] = PlanService::getExpiredPlanWithBalance($uid);
+        $result['cfd_limits'] = PlanService::getEffectiveCfdLimits($uid);
 
         return $result;
     }
 
     // Admin methods
     public static function getAllUsers($role = 'user') {
+        KycService::ensureV2Schema();
         $conn = Database::getConnection();
         
         // Consider accounts offline if no heartbeat in last 2 minutes
@@ -849,7 +852,10 @@ class UserService
                 u.status, 
                 u.reg_country, 
                 u.permissions, 
-                u.kyc_status,
+                u.basic_kyc_completed,
+                u.poi_status,
+                u.poa_status,
+                u.financial_assessment_completed,
                 u.date_registered,
                 CASE 
                     WHEN EXISTS (
@@ -933,7 +939,7 @@ class UserService
         $conn = Database::getConnection();
 
         $status = $input['status'];
-        if($status !== 'active' && $status !== 'suspended') {
+        if(!in_array($status, ['active', 'suspended', 'closed'], true)) {
             Response::error('Invalid input', 422);
         };
 
@@ -954,104 +960,85 @@ class UserService
         return true;
     }
 
-    public static function updateKycStatus($user_id, $input)
+    public static function updateVerificationStatus(int $user_id, array $input): bool
     {
+        KycService::ensureV2Schema();
         $conn = Database::getConnection();
 
-        $status = strtolower($input['status'] ?? '');
-        $category = $input['category'] ?? null;
-        $reason = $input['reason'] ?? '';
+        $docType = strtolower(trim((string)($input['doc_type'] ?? '')));
+        $status = strtolower(trim((string)($input['status'] ?? '')));
+        $reason = trim((string)($input['reason'] ?? ''));
 
-        if ($status === 'approve' || $status === 'approved') {
-            $stmt = $conn->prepare("UPDATE users SET kyc_status = 'approved', kyc_reject_reason = NULL WHERE id = ?");
-            $stmt->bind_param("i", $user_id);
+        if (!in_array($docType, ['poi', 'poa'], true)) {
+            Response::error('Invalid verification type. Must be poi or poa.', 422);
+        }
+        if (!in_array($status, ['verified', 'reverification', 'unverified'], true)) {
+            Response::error('Invalid status. Must be verified, reverification, or unverified.', 422);
+        }
 
-            if (!$stmt->execute()) {
-                Response::error('Failed to approve KYC', 500);
-            }
-
-            NotificationService::sendKYCApprovedNotification($user_id);
-            return true;
-        } elseif ($status === 'reject' || $status === 'rejected') {
-            // Only verification categories can be rejected: identity, income, address
-            $allowedVerificationCategories = [
-                'identity_verification', 'identity_verification_isFilled',
-                'income_verification', 'income_verification_isFilled',
-                'address_verification', 'address_verification_isFilled'
-            ];
-
-            if (!empty($category)) {
-                if (!in_array($category, $allowedVerificationCategories)) {
-                    Response::error('This category does not require or support rejection', 400);
-                }
-
-                $column = (strpos($category, '_isFilled') !== false) ? $category : $category . '_isFilled';
-                $kycCategoryCamel = str_replace('_isFilled', '', $column);
-
-                $docColumnMap = [
-                    'identity_verification_isFilled' => 'doc_identity',
-                    'income_verification_isFilled' => 'doc_income',
-                    'address_verification_isFilled' => 'doc_address',
-                ];
-                $docColumn = $docColumnMap[$column] ?? null;
-
-                $sql = "UPDATE users SET 
-                    kyc_status = 'rejected',
-                    kyc_reject_reason = ?,
-                    $column = 'false'" . ($docColumn ? ", $docColumn = NULL" : "") . "
-                WHERE id = ?";
-                $stmt = $conn->prepare($sql);
+        if ($docType === 'poi') {
+            if ($status === 'verified') {
+                $stmt = $conn->prepare("UPDATE users SET poi_status = 'verified', poi_reject_reason = NULL WHERE id = ?");
+                $stmt->bind_param("i", $user_id);
+            } elseif ($status === 'reverification') {
+                $stmt = $conn->prepare("UPDATE users SET poi_status = 'reverification', poi_submitted_at = NULL, poi_reject_reason = ? WHERE id = ?");
                 $stmt->bind_param("si", $reason, $user_id);
-
-                if (!$stmt->execute()) {
-                    Response::error('Failed to reject KYC category', 500);
-                }
-
-                NotificationService::sendKYCRejectedNotification($user_id, $kycCategoryCamel, $reason);
-                return true;
             } else {
-                // Global rejection resets only identity, income, and address verification and un-fills their documents
-                $stmt = $conn->prepare("UPDATE users SET 
-                    kyc_status = 'rejected',
-                    kyc_reject_reason = ?,
-                    identity_verification_isFilled = 'false',
-                    income_verification_isFilled = 'false',
-                    address_verification_isFilled = 'false',
-                    doc_identity = NULL,
-                    doc_income = NULL,
-                    doc_address = NULL
-                WHERE id = ?");
-                $stmt->bind_param("si", $reason, $user_id);
-
-                if (!$stmt->execute()) {
-                    Response::error('Failed to reject KYC', 500);
-                }
-
-                NotificationService::sendKYCRejectedNotification($user_id, 'all', $reason);
-                return true;
+                $stmt = $conn->prepare("UPDATE users SET poi_status = 'unverified', poi_submitted_at = NULL, poi_reject_reason = NULL WHERE id = ?");
+                $stmt->bind_param("i", $user_id);
             }
         } else {
-            Response::error('Invalid KYC status provided. Must be approve or reject.', 422);
+            if ($status === 'verified') {
+                $stmt = $conn->prepare("UPDATE users SET poa_status = 'verified', poa_reject_reason = NULL WHERE id = ?");
+                $stmt->bind_param("i", $user_id);
+            } elseif ($status === 'reverification') {
+                $stmt = $conn->prepare("UPDATE users SET poa_status = 'reverification', poa_submitted_at = NULL, poa_reject_reason = ? WHERE id = ?");
+                $stmt->bind_param("si", $reason, $user_id);
+            } else {
+                $stmt = $conn->prepare("UPDATE users SET poa_status = 'unverified', poa_submitted_at = NULL, poa_reject_reason = NULL WHERE id = ?");
+                $stmt->bind_param("i", $user_id);
+            }
         }
-    }
-
-    public static function updateKycConfig($user_id, $input)
-    {
-        $conn = Database::getConnection();
-
-        $personal_details_isRequired = json_encode($input['personal_details_isRequired']); 
-        $trading_assessment_isRequired= json_encode($input['trading_assessment_isRequired']);
-        $financial_assessment_isRequired= json_encode($input['financial_assessment_isRequired']);
-        $identity_verification_isRequired= json_encode($input['identity_verification_isRequired']);
-        $income_verification_isRequired= json_encode($input['income_verification_isRequired']);
-        $address_verification_isRequired= json_encode($input['address_verification_isRequired']);
-
-        $stmt = $conn->prepare("UPDATE users SET personal_details_isRequired = ?, trading_assessment_isRequired = ?, financial_assessment_isRequired = ?, identity_verification_isRequired = ?, income_verification_isRequired = ?, address_verification_isRequired = ? WHERE id = ?");
-        $stmt->bind_param("ssssssi", $personal_details_isRequired, $trading_assessment_isRequired, $financial_assessment_isRequired, $identity_verification_isRequired, $income_verification_isRequired, $address_verification_isRequired, $user_id);
 
         if (!$stmt->execute()) {
-            Response::error('Status update failed', 500);
-        };
+            $stmt->close();
+            Response::error('Failed to update verification status', 500);
+        }
+        $stmt->close();
+
+        if ($status === 'verified') {
+            NotificationService::sendVerificationApprovedNotification($user_id, $docType);
+        } elseif ($status === 'reverification') {
+            NotificationService::sendReverificationRequiredNotification($user_id, $docType, $reason);
+        }
+
+        return true;
+    }
+
+    public static function updateTaxInfoRequirement(int $user_id, array $input): bool
+    {
+        KycService::ensureV2Schema();
+        $conn = Database::getConnection();
+
+        $requiredBool = filter_var($input['required'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $requiredInt = $requiredBool ? 1 : 0;
+
+        if ($requiredInt === 1) {
+            $stmt = $conn->prepare("UPDATE users SET tax_info_required = 1, tax_info_requested_at = NOW() WHERE id = ?");
+        } else {
+            $stmt = $conn->prepare("UPDATE users SET tax_info_required = 0 WHERE id = ?");
+        }
+        $stmt->bind_param("i", $user_id);
+
+        if (!$stmt->execute()) {
+            $stmt->close();
+            Response::error('Failed to update tax information requirement', 500);
+        }
+        $stmt->close();
+
+        if ($requiredInt === 1) {
+            NotificationService::sendTaxInfoRequestedNotification($user_id);
+        }
 
         return true;
     }
@@ -1157,6 +1144,7 @@ class UserService
         $stmt->bind_param("ss", $hashed, $user_id);
 
         if ($stmt->execute()) {
+            NotificationService::sendPasswordChangedNotification((int)$user_id, true);
             Response::success(['message' => 'Password updated']);
         } else {
             Response::error('Password update failed', 500);
@@ -1205,7 +1193,10 @@ class UserService
                 u.status, 
                 u.reg_country, 
                 u.permissions, 
-                u.kyc_status,
+                u.basic_kyc_completed,
+                u.poi_status,
+                u.poa_status,
+                u.financial_assessment_completed,
                 u.date_registered,
                 CASE 
                     WHEN EXISTS (
@@ -1338,6 +1329,284 @@ class UserService
 
         // All providers failed — return empty array (safe fallback)
         return [];
+    }
+
+    // Option 3: Login with Passkey (WebAuthn)
+    public static function passkeyLoginOptions(?string $email = null, ?string $rpId = null) {
+        PasskeyService::getLoginOptions($email, $rpId);
+    }
+
+    public static function loginWithPasskey(array $input) {
+        PasskeyService::verifyLogin($input);
+    }
+
+    public static function checkCloseAccountEligibility(int $userId): array
+    {
+        $conn = Database::getConnection();
+        require_once __DIR__ . '/PlatformService.php';
+        $cfdsEnabled = PlatformService::isCfdsEnabled(true);
+
+        $openOptionsCount = 0;
+        $stmt = $conn->prepare("SELECT COUNT(*) AS cnt FROM options_contracts WHERE user_id = ? AND account_type IN ('real', 'plan') AND status = 'open'");
+        if ($stmt) {
+            $stmt->bind_param("i", $userId);
+            $stmt->execute();
+            $row = $stmt->get_result()->fetch_assoc();
+            $openOptionsCount = (int)($row['cnt'] ?? 0);
+            $stmt->close();
+        }
+
+        $activeBotCount = 0;
+        $stmt = $conn->prepare("SELECT COUNT(*) AS cnt FROM options_automation_sessions WHERE user_id = ? AND status IN ('running', 'paused')");
+        if ($stmt) {
+            $stmt->bind_param("i", $userId);
+            $stmt->execute();
+            $row = $stmt->get_result()->fetch_assoc();
+            $activeBotCount = (int)($row['cnt'] ?? 0);
+            $stmt->close();
+        }
+
+        $openCfdCount = 0;
+        if ($cfdsEnabled) {
+            $stmt = $conn->prepare("SELECT COUNT(*) AS cnt FROM trades WHERE userid = ? AND trade_acc = 'real' AND close_date IS NULL");
+            if ($stmt) {
+                $stmt->bind_param("i", $userId);
+                $stmt->execute();
+                $row = $stmt->get_result()->fetch_assoc();
+                $openCfdCount = (int)($row['cnt'] ?? 0);
+                $stmt->close();
+            }
+        }
+
+        $tradingBalance = 0.0;
+        $accSql = $cfdsEnabled
+            ? "SELECT COALESCE(SUM(balance), 0) AS total FROM accounts WHERE user_id = ? AND type = 'real' AND balance > 0"
+            : "SELECT COALESCE(SUM(balance), 0) AS total FROM accounts WHERE user_id = ? AND type = 'real' AND service = 'options' AND balance > 0";
+        $stmt = $conn->prepare($accSql);
+        if ($stmt) {
+            $stmt->bind_param("i", $userId);
+            $stmt->execute();
+            $row = $stmt->get_result()->fetch_assoc();
+            $tradingBalance = (float)($row['total'] ?? 0);
+            $stmt->close();
+        }
+
+        $planBalance = 0.0;
+        $activePlanCount = 0;
+        $stmt = $conn->prepare("SELECT COALESCE(SUM(balance), 0) AS total, COALESCE(SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END), 0) AS active_cnt FROM user_plans WHERE user_id = ? AND status IN ('active', 'expired') AND balance > 0");
+        if ($stmt) {
+            $stmt->bind_param("i", $userId);
+            $stmt->execute();
+            $row = $stmt->get_result()->fetch_assoc();
+            $planBalance = (float)($row['total'] ?? 0);
+            $activePlanCount = (int)($row['active_cnt'] ?? 0);
+            $stmt->close();
+        }
+
+        $pendingTxCount = 0;
+        $stmt = $conn->prepare("SELECT COUNT(*) AS cnt FROM payments WHERE user_id = ? AND status = 'pending'");
+        if ($stmt) {
+            $stmt->bind_param("i", $userId);
+            $stmt->execute();
+            $row = $stmt->get_result()->fetch_assoc();
+            $pendingTxCount = (int)($row['cnt'] ?? 0);
+            $stmt->close();
+        }
+
+        $walletBalance = 0.0;
+        $stmt = $conn->prepare("SELECT wallet_balance FROM users WHERE id = ? LIMIT 1");
+        if ($stmt) {
+            $stmt->bind_param("i", $userId);
+            $stmt->execute();
+            $row = $stmt->get_result()->fetch_assoc();
+            $walletBalance = (float)($row['wallet_balance'] ?? 0);
+            $stmt->close();
+        }
+
+        $tasks = [
+            'options_positions'    => ($openOptionsCount === 0 && $activeBotCount === 0),
+            'cfd_positions'        => (!$cfdsEnabled || $openCfdCount === 0),
+            'transfer_funds'       => ($tradingBalance <= 0 && $planBalance <= 0 && $activePlanCount === 0),
+            'pending_transactions' => ($pendingTxCount === 0),
+            'withdraw_wallet'      => ($walletBalance <= 0),
+        ];
+
+        $canClose = $tasks['options_positions']
+            && $tasks['cfd_positions']
+            && $tasks['transfer_funds']
+            && $tasks['pending_transactions']
+            && $tasks['withdraw_wallet'];
+
+        return [
+            'cfds_enabled'               => $cfdsEnabled,
+            'open_options_count'         => $openOptionsCount,
+            'active_automation_count'    => $activeBotCount,
+            'open_cfd_count'             => $openCfdCount,
+            'trading_accounts_balance'   => round($tradingBalance, 2),
+            'plan_balance'               => round($planBalance, 2),
+            'active_plan_count'          => $activePlanCount,
+            'pending_transactions_count' => $pendingTxCount,
+            'wallet_balance'             => round($walletBalance, 2),
+            'tasks'                      => $tasks,
+            'can_close'                  => $canClose,
+        ];
+    }
+
+    public static function sendCloseAccountOtp(int $userId): void
+    {
+        try {
+            $conn = Database::getConnection();
+            $stmt = $conn->prepare("SELECT id, email, status FROM users WHERE id = ? LIMIT 1");
+            $stmt->bind_param("i", $userId);
+            $stmt->execute();
+            $res = $stmt->get_result();
+            if ($res->num_rows === 0) {
+                $stmt->close();
+                Response::error('User not found', 404);
+            }
+            $user = $res->fetch_assoc();
+            $stmt->close();
+
+            if ($user['status'] === 'suspended') {
+                Response::error('Account suspended', 403);
+            }
+            if ($user['status'] === 'closed') {
+                Response::error('Account closed', 403);
+            }
+
+            $eligibility = self::checkCloseAccountEligibility($userId);
+            if (empty($eligibility['can_close'])) {
+                Response::error('Please complete all account closure requirements before proceeding.', 400);
+            }
+
+            $email = $user['email'];
+            $otp = OtpService::generateOtp($email);
+
+            if (!MailService::sendOtpEmail($email, $otp, 'close-account')) {
+                error_log("UserService::sendCloseAccountOtp - Failed to send OTP to {$email}");
+                Response::error('Failed to send verification code. Please try again.', 500);
+            }
+
+            Response::success([
+                'message' => 'Verification code sent to your email',
+                'email'   => $email,
+            ]);
+        } catch (Exception $e) {
+            error_log("UserService::sendCloseAccountOtp - " . $e->getMessage());
+            Response::error('Failed to send verification code', 500);
+        }
+    }
+
+    public static function verifyCloseAccountOtp(int $userId, string $otp): void
+    {
+        try {
+            $conn = Database::getConnection();
+            $stmt = $conn->prepare("SELECT id, email, status FROM users WHERE id = ? LIMIT 1");
+            $stmt->bind_param("i", $userId);
+            $stmt->execute();
+            $res = $stmt->get_result();
+            if ($res->num_rows === 0) {
+                $stmt->close();
+                Response::error('User not found', 404);
+            }
+            $user = $res->fetch_assoc();
+            $stmt->close();
+
+            if ($user['status'] !== 'active') {
+                Response::error('Account cannot be closed in its current status', 403);
+            }
+
+            $email = $user['email'];
+            if (!OtpService::validateOtp($email, $otp)) {
+                Response::error('Invalid or expired verification code', 401);
+            }
+
+            $delStmt = $conn->prepare("DELETE FROM user_otp WHERE email = ?");
+            if ($delStmt) {
+                $delStmt->bind_param("s", $email);
+                $delStmt->execute();
+                $delStmt->close();
+            }
+
+            $closeToken = generate_jwt([
+                'user_id' => $userId,
+                'purpose' => 'close_account',
+                'exp'     => time() + 600,
+            ], 'base');
+
+            Response::success([
+                'message'             => 'Verification successful',
+                'close_account_token' => $closeToken,
+            ]);
+        } catch (Exception $e) {
+            error_log("UserService::verifyCloseAccountOtp - " . $e->getMessage());
+            Response::error('Failed to verify code', 500);
+        }
+    }
+
+    public static function closeUserAccount(int $userId, string $closeToken, array $reasons = []): void
+    {
+        try {
+            $decoded = validate_jwt($closeToken);
+            if (!$decoded || ($decoded->purpose ?? '') !== 'close_account' || (int)($decoded->user_id ?? 0) !== $userId) {
+                Response::error('Verification expired or invalid. Please request a new code.', 401);
+            }
+
+            $conn = Database::getConnection();
+            $stmt = $conn->prepare("SELECT id, status FROM users WHERE id = ? LIMIT 1");
+            $stmt->bind_param("i", $userId);
+            $stmt->execute();
+            $res = $stmt->get_result();
+            if ($res->num_rows === 0) {
+                $stmt->close();
+                Response::error('User not found', 404);
+            }
+            $user = $res->fetch_assoc();
+            $stmt->close();
+
+            if ($user['status'] === 'closed') {
+                Response::error('Account already closed', 400);
+            }
+
+            $eligibility = self::checkCloseAccountEligibility($userId);
+            if (empty($eligibility['can_close'])) {
+                Response::error('Please complete all account closure requirements before proceeding.', 400);
+            }
+
+            $cleanReasons = [];
+            foreach ($reasons as $r) {
+                $str = trim((string)$r);
+                if ($str !== '') {
+                    $cleanReasons[] = mb_substr($str, 0, 120);
+                }
+                if (count($cleanReasons) >= 3) break;
+            }
+            $reasonsJson = !empty($cleanReasons) ? json_encode($cleanReasons, JSON_UNESCAPED_UNICODE) : null;
+
+            $updStmt = $conn->prepare("UPDATE users SET status = 'closed', closed_reasons = ?, closed_at = NOW() WHERE id = ?");
+            if (!$updStmt) {
+                Response::error('Failed to close account', 500);
+            }
+            $updStmt->bind_param("si", $reasonsJson, $userId);
+            if (!$updStmt->execute()) {
+                $updStmt->close();
+                Response::error('Failed to close account', 500);
+            }
+            $updStmt->close();
+
+            ActivityService::logActivitySilent($userId, [
+                'action'  => 'close_account',
+                'status'  => 'success',
+                'reasons' => $cleanReasons,
+            ]);
+
+            Response::success([
+                'message' => 'Your account has been permanently closed.',
+            ]);
+        } catch (Exception $e) {
+            error_log("UserService::closeUserAccount - " . $e->getMessage());
+            Response::error('Failed to close account', 500);
+        }
     }
 }
 

@@ -10,295 +10,411 @@ require_once __DIR__ . '/../core/jwt_utils.php';
 
 class KycService {
     private static $cache = [];
+    private static $cacheLoadedAt = 0;
+    private static $schemaChecked = false;
+
+    public static function clearCache(): void
+    {
+        self::$cache = [];
+        self::$cacheLoadedAt = 0;
+    }
+
+    public const DEFAULT_V2_CONFIG = [
+        'basic_kyc_requires_deposit' => 'false',
+        'basic_kyc_requires_trade' => 'true',
+        'basic_kyc_requires_withdrawal' => 'true',
+        'full_kyc_requires_deposit' => 'false',
+        'full_kyc_requires_trade' => 'false',
+        'full_kyc_requires_withdrawal' => 'true',
+    ];
+
+    public static function ensureV2Schema(): void
+    {
+        if (self::$schemaChecked) {
+            return;
+        }
+        self::$schemaChecked = true;
+
+        try {
+            $conn = Database::getConnection();
+
+            $colRes = $conn->query("SHOW COLUMNS FROM users");
+            $existingCols = [];
+            if ($colRes) {
+                while ($row = $colRes->fetch_assoc()) {
+                    $existingCols[$row['Field']] = true;
+                }
+            }
+
+            $v2ColumnsSql = [
+                'country_of_birth' => "ALTER TABLE users ADD COLUMN country_of_birth VARCHAR(100) NULL DEFAULT NULL",
+                'citizenship' => "ALTER TABLE users ADD COLUMN citizenship VARCHAR(100) NULL DEFAULT NULL",
+                'account_opening_reason' => "ALTER TABLE users ADD COLUMN account_opening_reason VARCHAR(100) NULL DEFAULT NULL",
+                'terms_accepted' => "ALTER TABLE users ADD COLUMN terms_accepted TINYINT(1) NOT NULL DEFAULT 0",
+                'terms_accepted_at' => "ALTER TABLE users ADD COLUMN terms_accepted_at DATETIME NULL DEFAULT NULL",
+                'basic_kyc_completed' => "ALTER TABLE users ADD COLUMN basic_kyc_completed TINYINT(1) NOT NULL DEFAULT 0",
+                'basic_kyc_completed_at' => "ALTER TABLE users ADD COLUMN basic_kyc_completed_at DATETIME NULL DEFAULT NULL",
+
+                'poi_country' => "ALTER TABLE users ADD COLUMN poi_country VARCHAR(100) NULL DEFAULT NULL",
+                'poi_type' => "ALTER TABLE users ADD COLUMN poi_type VARCHAR(100) NULL DEFAULT NULL",
+                'poi_front_image' => "ALTER TABLE users ADD COLUMN poi_front_image VARCHAR(255) NULL DEFAULT NULL",
+                'poi_back_image' => "ALTER TABLE users ADD COLUMN poi_back_image VARCHAR(255) NULL DEFAULT NULL",
+                'poi_selfie_image' => "ALTER TABLE users ADD COLUMN poi_selfie_image VARCHAR(255) NULL DEFAULT NULL",
+                'poi_status' => "ALTER TABLE users ADD COLUMN poi_status ENUM('unverified','reverification','verified') NOT NULL DEFAULT 'unverified'",
+                'poi_submitted_at' => "ALTER TABLE users ADD COLUMN poi_submitted_at DATETIME NULL DEFAULT NULL",
+                'poi_reject_reason' => "ALTER TABLE users ADD COLUMN poi_reject_reason TEXT NULL DEFAULT NULL",
+
+                'poa_method' => "ALTER TABLE users ADD COLUMN poa_method VARCHAR(50) NULL DEFAULT NULL",
+                'poa_address' => "ALTER TABLE users ADD COLUMN poa_address TEXT NULL DEFAULT NULL",
+                'poa_latitude' => "ALTER TABLE users ADD COLUMN poa_latitude VARCHAR(50) NULL DEFAULT NULL",
+                'poa_longitude' => "ALTER TABLE users ADD COLUMN poa_longitude VARCHAR(50) NULL DEFAULT NULL",
+                'poa_status' => "ALTER TABLE users ADD COLUMN poa_status ENUM('unverified','reverification','verified') NOT NULL DEFAULT 'unverified'",
+                'poa_submitted_at' => "ALTER TABLE users ADD COLUMN poa_submitted_at DATETIME NULL DEFAULT NULL",
+                'poa_reject_reason' => "ALTER TABLE users ADD COLUMN poa_reject_reason TEXT NULL DEFAULT NULL",
+
+                'occupation' => "ALTER TABLE users ADD COLUMN occupation VARCHAR(150) NULL DEFAULT NULL",
+                'industry' => "ALTER TABLE users ADD COLUMN industry VARCHAR(150) NULL DEFAULT NULL",
+                'source_of_funds' => "ALTER TABLE users ADD COLUMN source_of_funds VARCHAR(150) NULL DEFAULT NULL",
+                'source_of_wealth' => "ALTER TABLE users ADD COLUMN source_of_wealth VARCHAR(150) NULL DEFAULT NULL",
+                'annual_investment' => "ALTER TABLE users ADD COLUMN annual_investment VARCHAR(100) NULL DEFAULT NULL",
+                'financial_assessment_completed' => "ALTER TABLE users ADD COLUMN financial_assessment_completed TINYINT(1) NOT NULL DEFAULT 0",
+
+                'has_tax' => "ALTER TABLE users ADD COLUMN has_tax VARCHAR(10) NULL DEFAULT NULL",
+                'no_tin_reason' => "ALTER TABLE users ADD COLUMN no_tin_reason VARCHAR(100) NULL DEFAULT NULL",
+                'tax_info_filled' => "ALTER TABLE users ADD COLUMN tax_info_filled TINYINT(1) NOT NULL DEFAULT 0",
+                'tax_info_required' => "ALTER TABLE users ADD COLUMN tax_info_required TINYINT(1) NOT NULL DEFAULT 0",
+                'tax_info_requested_at' => "ALTER TABLE users ADD COLUMN tax_info_requested_at DATETIME NULL DEFAULT NULL",
+            ];
+
+            $addedAny = false;
+            foreach ($v2ColumnsSql as $colName => $alterSql) {
+                if (!isset($existingCols[$colName])) {
+                    $conn->query($alterSql);
+                    $existingCols[$colName] = true;
+                    $addedAny = true;
+                }
+            }
+
+            if ($addedAny) {
+                if (isset($existingCols['dob_place'])) {
+                    $conn->query("UPDATE users SET country_of_birth = dob_place WHERE (country_of_birth IS NULL OR country_of_birth = '') AND dob_place IS NOT NULL AND dob_place != ''");
+                }
+                if (isset($existingCols['tax_country']) && isset($existingCols['tax_id'])) {
+                    $conn->query("UPDATE users SET has_tax = 'yes', tax_info_filled = 1 WHERE tax_info_filled = 0 AND tax_country IS NOT NULL AND tax_country != '' AND tax_id IS NOT NULL AND tax_id != ''");
+                }
+                $conn->query("UPDATE users SET basic_kyc_completed = 1 WHERE basic_kyc_completed = 0 AND fname IS NOT NULL AND fname != '' AND lname IS NOT NULL AND lname != '' AND dob IS NOT NULL AND dob != '' AND street IS NOT NULL AND street != '' AND city IS NOT NULL AND city != ''");
+            }
+
+            // Ensure kyc_data has the 6 v2 config keys and remove obsolete v1 keys
+            $conn->query("CREATE TABLE IF NOT EXISTS kyc_data (`key` VARCHAR(50) NOT NULL PRIMARY KEY, `value` TEXT)");
+
+            $obsoleteKeys = [
+                'personal_details_isRequired',
+                'trading_assessment_isRequired',
+                'financial_assessment_isRequired',
+                'identity_verification_isRequired',
+                'income_verification_isRequired',
+                'address_verification_isRequired',
+                'deposit_requiresKyc',
+                'trade_requiresKyc',
+                'withdrawal_requiresKyc',
+            ];
+            $inList = "'" . implode("','", $obsoleteKeys) . "'";
+            $conn->query("DELETE FROM kyc_data WHERE `key` IN ($inList)");
+
+            $existingCfgRes = $conn->query("SELECT `key` FROM kyc_data");
+            $existingKeys = [];
+            if ($existingCfgRes) {
+                while ($row = $existingCfgRes->fetch_assoc()) {
+                    $existingKeys[$row['key']] = true;
+                }
+            }
+
+            $insertStmt = $conn->prepare("INSERT INTO kyc_data (`key`, `value`) VALUES (?, ?)");
+            if ($insertStmt) {
+                foreach (self::DEFAULT_V2_CONFIG as $k => $defaultVal) {
+                    if (!isset($existingKeys[$k])) {
+                        $insertStmt->bind_param("ss", $k, $defaultVal);
+                        $insertStmt->execute();
+                    }
+                }
+                $insertStmt->close();
+            }
+        } catch (Exception $e) {
+            error_log("KycService::ensureV2Schema - " . $e->getMessage());
+        }
+    }
 
     public static function getPlatformKycConfig()
     {
         $config = self::fetchAllKycConfig();
-
-        // my defaults
-        // $config['allow'] = 'Yes';
-
         Response::success($config);
     }
 
-    // Fetch single setting
     public static function getKycConfig($key, $default = null)
     {
-        // Use cached if available
-        if (isset(self::$cache[$key])) {
-            return self::$cache[$key];
-        }
-
-        $conn = Database::getConnection();
-        $stmt = $conn->prepare("SELECT `value` FROM kyc_data WHERE `key` = ?");
-        $stmt->bind_param("s", $key);
-        $stmt->execute();
-        $result = $stmt->get_result();
-
-        $value = $result->num_rows ? $result->fetch_assoc()['value'] : $default;
-        self::$cache[$key] = $value; // Cache it
-
-        return $value;
+        $config = self::fetchAllKycConfig();
+        return $config[$key] ?? ($default ?? (self::DEFAULT_V2_CONFIG[$key] ?? null));
     }
 
     public static function fetchAllKycConfig()
     {
-        if (!empty(self::$cache)) return self::$cache;
+        self::ensureV2Schema();
+        if (!empty(self::$cache) && (time() - self::$cacheLoadedAt) < 5) {
+            return self::$cache;
+        }
 
         $conn = Database::getConnection();
-        $sql = "SELECT `key`, `value` FROM kyc_data";
+        $allowedKeys = array_keys(self::DEFAULT_V2_CONFIG);
+        $inList = "'" . implode("','", $allowedKeys) . "'";
+        $sql = "SELECT `key`, `value` FROM kyc_data WHERE `key` IN ($inList)";
         $result = $conn->query($sql);
 
-        $settings = [];
-
-        while ($row = $result->fetch_assoc()) {
-            $settings[$row['key']] = $row['value'];
+        $settings = self::DEFAULT_V2_CONFIG;
+        if ($result) {
+            while ($row = $result->fetch_assoc()) {
+                if (isset($settings[$row['key']])) {
+                    $settings[$row['key']] = ($row['value'] === 'true' || $row['value'] === '1') ? 'true' : 'false';
+                }
+            }
         }
 
         self::$cache = $settings;
+        self::$cacheLoadedAt = time();
         return $settings;
     }
 
-    // DYNAMIC to allow me add in db and still update via frontend
     public static function updateKycConfig($settings)
     {
+        self::ensureV2Schema();
         $conn = Database::getConnection();
-        $stmt = $conn->prepare("UPDATE kyc_data SET `value` = ? WHERE `key` = ?");
+        $allowedKeys = array_keys(self::DEFAULT_V2_CONFIG);
 
-        foreach ($settings as $key => $value) {
-            $value = json_encode($value);
-            $stmt->bind_param("ss", $value, $key);
-            $stmt->execute();
+        $checkStmt = $conn->prepare("SELECT `key` FROM kyc_data WHERE `key` = ?");
+        $updateStmt = $conn->prepare("UPDATE kyc_data SET `value` = ? WHERE `key` = ?");
+        $insertStmt = $conn->prepare("INSERT INTO kyc_data (`key`, `value`) VALUES (?, ?)");
 
-            // Update cache
+        foreach ($settings as $key => $rawValue) {
+            if (!in_array($key, $allowedKeys, true)) {
+                continue;
+            }
+            $boolVal = filter_var($rawValue, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            $value = ($boolVal === true) ? 'true' : 'false';
+
+            $checkStmt->bind_param("s", $key);
+            $checkStmt->execute();
+            $exists = $checkStmt->get_result()->num_rows > 0;
+
+            if ($exists) {
+                $updateStmt->bind_param("ss", $value, $key);
+                $updateStmt->execute();
+            } else {
+                $insertStmt->bind_param("ss", $key, $value);
+                $insertStmt->execute();
+            }
+
             self::$cache[$key] = $value;
         }
 
-        $stmt->close();
+        if ($checkStmt) $checkStmt->close();
+        if ($updateStmt) $updateStmt->close();
+        if ($insertStmt) $insertStmt->close();
 
+        self::clearCache();
         $kycConfig = self::fetchAllKycConfig();
         Response::success($kycConfig);
     }
 
-    public static function getKycCompletionData($user_id)
+    public static function getUserKycSummary(int $user_id): array
     {
+        self::ensureV2Schema();
+        $rawConfig = self::fetchAllKycConfig();
+        $config = [];
+        foreach ($rawConfig as $k => $v) {
+            $config[$k] = ($v === 'true');
+        }
+
         try {
             $conn = Database::getConnection();
-            
-            // Get user's KYC required and filled status
             $stmt = $conn->prepare("
-                SELECT 
-                    personal_details_isRequired,
-                    personal_details_isFilled,
-                    trading_assessment_isRequired,
-                    trading_assessment_isFilled,
-                    financial_assessment_isRequired,
-                    financial_assessment_isFilled,
-                    identity_verification_isRequired,
-                    identity_verification_isFilled,
-                    income_verification_isRequired,
-                    income_verification_isFilled,
-                    address_verification_isRequired,
-                    address_verification_isFilled,
-                    kyc_status,
-                    kyc_reject_reason
-                FROM users 
+                SELECT
+                    basic_kyc_completed,
+                    basic_kyc_completed_at,
+                    terms_accepted,
+                    terms_accepted_at,
+                    poi_status,
+                    poi_submitted_at,
+                    poi_reject_reason,
+                    poa_status,
+                    poa_submitted_at,
+                    poa_reject_reason,
+                    financial_assessment_completed,
+                    tax_info_filled,
+                    tax_info_required,
+                    tax_info_requested_at
+                FROM users
                 WHERE id = ?
             ");
-            
             $stmt->bind_param("i", $user_id);
             $stmt->execute();
-            $result = $stmt->get_result();
-            
-            if ($result->num_rows === 0) {
-                Response::error('User not found', 404);
+            $row = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+
+            if (!$row) {
+                return self::emptySummary($config);
             }
-            
-            $user = $result->fetch_assoc();
-            
-            // KYC categories
-            $categories = [
-                'personal_details',
-                'trading_assessment',
-                'financial_assessment',
-                'identity_verification',
-                'income_verification',
-                'address_verification'
-            ];
-            
-            // Verification categories that require admin approval
-            $verificationCategories = [
-                'identity_verification',
-                'income_verification',
-                'address_verification'
-            ];
 
-            $requiredCount = 0;
-            $completedCount = 0;
-            $incompleteCategories = [];
+            $poiStatus = $row['poi_status'] ?? 'unverified';
+            $poiDisplayStatus = ($poiStatus === 'unverified' && !empty($row['poi_submitted_at']))
+                ? 'pending'
+                : $poiStatus;
 
-            $verificationRequiredCount = 0;
-            $verificationCompletedCount = 0;
-            $incompleteVerificationCategories = [];
-            
-            foreach ($categories as $category) {
-                $isRequired = $user[$category . '_isRequired'] === 'true';
-                $isFilled = $user[$category . '_isFilled'] === 'true';
-                $isVerificationCat = in_array($category, $verificationCategories);
-                
-                if ($isRequired) {
-                    $requiredCount++;
-                    if ($isVerificationCat) {
-                        $verificationRequiredCount++;
-                    }
-                    
-                    if ($isFilled) {
-                        $completedCount++;
-                        if ($isVerificationCat) {
-                            $verificationCompletedCount++;
-                        }
-                    } else {
-                        $incompleteCategories[] = $category;
-                        if ($isVerificationCat) {
-                            $incompleteVerificationCategories[] = $category;
-                        }
-                    }
-                }
+            $poaStatus = $row['poa_status'] ?? 'unverified';
+            $poaDisplayStatus = ($poaStatus === 'unverified' && !empty($row['poa_submitted_at']))
+                ? 'pending'
+                : $poaStatus;
+
+            $basicDone = (bool)($row['basic_kyc_completed'] ?? false);
+            $faDone = (bool)($row['financial_assessment_completed'] ?? false);
+            $isFullVerified = ($poiStatus === 'verified' && $poaStatus === 'verified' && $faDone);
+
+            $missingFull = [];
+            if ($poiStatus !== 'verified') $missingFull[] = 'poi';
+            if ($poaStatus !== 'verified') $missingFull[] = 'poa';
+            if (!$faDone) $missingFull[] = 'financial_assessment';
+
+            $actionNeededFull = [];
+            if ($poiDisplayStatus === 'unverified' || $poiDisplayStatus === 'reverification') {
+                $actionNeededFull[] = 'poi';
             }
-            
-            // Calculate completion percentage
-            $completionPercentage = $requiredCount > 0 
-                ? round(($completedCount / $requiredCount) * 100, 2) 
-                : 100; // If nothing is required, consider it 100% complete
-
-            $isComplete = $completionPercentage === 100.0;
-            $hasVerificationRequired = ($verificationRequiredCount > 0);
-            $currentStatus = $user['kyc_status'] ?? 'unsubmitted';
-
-            // Auto-transition to pending if all required categories are filled and verification approval is needed
-            if ($isComplete && $hasVerificationRequired && ($currentStatus === 'unsubmitted' || $currentStatus === 'rejected' || empty($currentStatus))) {
-                $currentStatus = 'pending';
-                $updateStmt = $conn->prepare("UPDATE users SET kyc_status = 'pending', kyc_reject_reason = NULL WHERE id = ?");
-                $updateStmt->bind_param("i", $user_id);
-                $updateStmt->execute();
+            if ($poaDisplayStatus === 'unverified' || $poaDisplayStatus === 'reverification') {
+                $actionNeededFull[] = 'poa';
             }
-            
+            if (!$faDone) {
+                $actionNeededFull[] = 'financial_assessment';
+            }
+
             return [
-                'completion_percentage' => $completionPercentage,
-                'completed_count' => $completedCount,
-                'required_count' => $requiredCount,
-                'incomplete_categories' => $incompleteCategories,
-                'incomplete_verification_categories' => $incompleteVerificationCategories,
-                'has_verification_required' => $hasVerificationRequired,
-                'is_complete' => $isComplete,
-                'kyc_status' => $currentStatus,
-                'kyc_reject_reason' => $user['kyc_reject_reason'] ?? null,
-                'is_approved' => ($currentStatus === 'approved' || (!$hasVerificationRequired && $isComplete)),
-                'is_rejected' => ($currentStatus === 'rejected'),
-                'is_pending' => ($currentStatus === 'pending' && $hasVerificationRequired)
+                'basic_kyc_completed' => $basicDone,
+                'basic_kyc_completed_at' => $row['basic_kyc_completed_at'] ?? null,
+                'terms_accepted' => (bool)($row['terms_accepted'] ?? false),
+                'terms_accepted_at' => $row['terms_accepted_at'] ?? null,
+                'poi_status' => $poiStatus,
+                'poi_display_status' => $poiDisplayStatus,
+                'poi_submitted_at' => $row['poi_submitted_at'] ?? null,
+                'poi_reject_reason' => $row['poi_reject_reason'] ?? null,
+                'poa_status' => $poaStatus,
+                'poa_display_status' => $poaDisplayStatus,
+                'poa_submitted_at' => $row['poa_submitted_at'] ?? null,
+                'poa_reject_reason' => $row['poa_reject_reason'] ?? null,
+                'financial_assessment_completed' => $faDone,
+                'is_full_verified' => $isFullVerified,
+                'missing_full_verifications' => $missingFull,
+                'action_needed_full_verifications' => $actionNeededFull,
+                'tax_info_filled' => (bool)($row['tax_info_filled'] ?? false),
+                'tax_info_required' => (bool)($row['tax_info_required'] ?? false),
+                'tax_info_requested_at' => $row['tax_info_requested_at'] ?? null,
+                'config' => $config,
             ];
-            
         } catch (Exception $e) {
-            error_log("KycService::getKycCompletionData - " . $e->getMessage());
-            return [
-                'completion_percentage' => 0,
-                'completed_count' => 0,
-                'required_count' => 0,
-                'incomplete_categories' => [],
-                'incomplete_verification_categories' => [],
-                'has_verification_required' => false,
-                'is_complete' => false,
-                'kyc_status' => 'unsubmitted',
-                'kyc_reject_reason' => null,
-                'is_approved' => false,
-                'is_rejected' => false,
-                'is_pending' => false
-            ];
+            error_log("KycService::getUserKycSummary - " . $e->getMessage());
+            return self::emptySummary($config);
         }
+    }
+
+    private static function emptySummary(array $config): array
+    {
+        return [
+            'basic_kyc_completed' => false,
+            'basic_kyc_completed_at' => null,
+            'terms_accepted' => false,
+            'terms_accepted_at' => null,
+            'poi_status' => 'unverified',
+            'poi_display_status' => 'unverified',
+            'poi_submitted_at' => null,
+            'poi_reject_reason' => null,
+            'poa_status' => 'unverified',
+            'poa_display_status' => 'unverified',
+            'poa_submitted_at' => null,
+            'poa_reject_reason' => null,
+            'financial_assessment_completed' => false,
+            'is_full_verified' => false,
+            'missing_full_verifications' => ['poi', 'poa', 'financial_assessment'],
+            'action_needed_full_verifications' => ['poi', 'poa', 'financial_assessment'],
+            'tax_info_filled' => false,
+            'tax_info_required' => false,
+            'tax_info_requested_at' => null,
+            'config' => $config,
+        ];
     }
 
     public static function checkUserKycPermission($service, $user_id)
     {
         try {
-            // Check if KYC is required for this service (trade, deposit, withdrawal)
-            $kycRequired = self::getKycConfig($service . '_requiresKyc', 'false');
-            
-            // If KYC is not required for this service, allow access
-            if ($kycRequired === 'false') {
-                return [
-                    'has_access' => true
-                ];
+            $normalizedService = strtolower(trim((string)$service));
+            if ($normalizedService === 'withdraw') {
+                $normalizedService = 'withdrawal';
             }
-            
-            // KYC is required, check user's completion status
-            $kycData = self::getKycCompletionData($user_id);
+            if (!in_array($normalizedService, ['deposit', 'trade', 'withdrawal'], true)) {
+                return ['has_access' => true, 'status' => 'approved'];
+            }
 
-            // 1. If KYC was rejected by admin -> user must refill
-            if ($kycData['kyc_status'] === 'rejected') {
-                $refillCategory = !empty($kycData['incomplete_verification_categories'])
-                    ? array_values($kycData['incomplete_verification_categories'])[0]
-                    : (!empty($kycData['incomplete_categories'])
-                        ? array_values($kycData['incomplete_categories'])[0]
-                        : 'identity_verification');
+            $summary = self::getUserKycSummary((int)$user_id);
+            $cfg = $summary['config'];
 
+            // Gate 1: Basic KYC requirement
+            if (!empty($cfg["basic_kyc_requires_{$normalizedService}"]) && !$summary['basic_kyc_completed']) {
                 return [
                     'has_access' => false,
-                    'status' => 'rejected',
-                    'error_message' => 'KYC rejected:' . $refillCategory,
-                    'incomplete_categories' => $kycData['incomplete_categories'],
-                    'is_complete' => $kycData['is_complete']
-                ];
-            }
-            
-            // 2. If KYC is incomplete (less than 100%)
-            if (!$kycData['is_complete']) {
-                $firstIncomplete = !empty($kycData['incomplete_categories'])
-                    ? array_values($kycData['incomplete_categories'])[0]
-                    : 'personal_details';
-                return [
-                    'has_access' => false,
-                    'status' => 'incomplete',
-                    'error_message' => 'KYC required:' . $firstIncomplete,
-                    'incomplete_categories' => $kycData['incomplete_categories'],
-                    'is_complete' => false
+                    'status' => 'basic_required',
+                    'error_message' => 'KYC_BASIC_REQUIRED',
                 ];
             }
 
-            // 3. Admin approval check:
-            // Only identity, income, and address verification require admin approval.
-            // Other categories (personal details, trading assessment, financial assessment) do NOT need approval.
-            if ($kycData['has_verification_required']) {
-                if ($kycData['kyc_status'] !== 'approved') {
+            // Gate 2: Full Verification requirement
+            if (!empty($cfg["full_kyc_requires_{$normalizedService}"])) {
+                if ($summary['poi_status'] === 'reverification') {
                     return [
                         'has_access' => false,
-                        'status' => 'pending',
-                        'error_message' => 'KYC pending approval',
-                        'incomplete_categories' => [],
-                        'is_complete' => true
+                        'status' => 'reverification',
+                        'error_message' => 'KYC_REVERIFICATION_REQUIRED:poi',
+                    ];
+                }
+                if ($summary['poa_status'] === 'reverification') {
+                    return [
+                        'has_access' => false,
+                        'status' => 'reverification',
+                        'error_message' => 'KYC_REVERIFICATION_REQUIRED:poa',
+                    ];
+                }
+                if (!$summary['is_full_verified']) {
+                    if (empty($summary['action_needed_full_verifications'])) {
+                        return [
+                            'has_access' => false,
+                            'status' => 'pending',
+                            'error_message' => 'KYC_PENDING_REVIEW',
+                        ];
+                    }
+                    return [
+                        'has_access' => false,
+                        'status' => 'full_required',
+                        'error_message' => 'KYC_FULL_REQUIRED:' . implode(',', $summary['action_needed_full_verifications']),
                     ];
                 }
             }
-            
-            // 4. Either verification is approved or no verification documents were required -> allow access
+
             return [
                 'has_access' => true,
                 'status' => 'approved',
-                'is_complete' => true,
-                'incomplete_categories' => []
             ];
-            
         } catch (Exception $e) {
             error_log("KycService::checkUserKycPermission - " . $e->getMessage());
-            // Fail safely - if we can't check, deny access
             return [
                 'has_access' => false,
                 'status' => 'error',
-                'error_message' => 'Access denied'
+                'error_message' => 'Access denied',
             ];
         }
     }
 }
-
-
-
 ?>
