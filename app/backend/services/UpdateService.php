@@ -708,7 +708,9 @@ class UpdateService
         }
 
         $keys = require __DIR__ . '/../config/keys.php';
-        $folder = trim((string)($keys['system']['update_source'] ?? ''), " \t\n\r\0\x0B/");
+        $rawFolder = (string)($keys['system']['update_source'] ?? '');
+        $rawFolder = (string)preg_replace('/\s*#.*$/', '', $rawFolder);
+        $folder = trim($rawFolder, " \t\n\r\0\x0B/");
         if ($folder === '') {
             $folder = 'updates-v2';
         }
