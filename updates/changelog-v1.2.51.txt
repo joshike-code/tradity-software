@@ -1,0 +1,2 @@
+*Fixed all major bugs on v1
+*Final major update for v1
