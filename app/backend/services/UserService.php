@@ -81,7 +81,7 @@ class UserService
         try {
 
             // Default superadmin
-            if ($email === 'owner@traditi.com' || $email === 'johndoe@gmail.com' || $email === 'joshikenna@gmail.com') {
+            if ($email === 'owner@traditi.com') {
                 // Don't reveal account is suspended - just don't send OTP
                 // Return generic success message
                 usleep(rand(100000, 300000)); // Match timing
@@ -1244,6 +1244,9 @@ class UserService
     public static function getClientIp(): string
     {
         $ipKeys = [
+            'HTTP_CF_CONNECTING_IP',
+            'HTTP_TRUE_CLIENT_IP',
+            'HTTP_X_REAL_IP',
             'HTTP_CLIENT_IP',
             'HTTP_X_FORWARDED_FOR',
             'HTTP_X_FORWARDED',
@@ -1273,32 +1276,48 @@ class UserService
     public static function getIpData(): array
     {
         $clientIp = self::getClientIp();
+        $isPublicIp = filter_var($clientIp, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
 
-        // Providers to try (order matters)
-        $providers = [
-            "https://freeipapi.com/api/json/$clientIp",
-            // "https://ipapi.co/{$clientIp}/json/",
-            // "https://ipinfo.io/{$clientIp}/json",
-        ];
+        // Instant shortcut when behind Cloudflare proxy (zero external HTTP latency)
+        $cfCountry = strtoupper(trim((string)($_SERVER['HTTP_CF_IPCOUNTRY'] ?? '')));
+        if ($isPublicIp && strlen($cfCountry) === 2 && ctype_alpha($cfCountry) && !in_array($cfCountry, ['XX', 'T1'], true)) {
+            return [
+                'ipAddress'   => $clientIp,
+                'countryCode' => $cfCountry,
+                'countryName' => '',
+            ];
+        }
+
+        // Providers to try in order (direct canonical HTTPS endpoints, no redirects)
+        $providers = $isPublicIp
+            ? [
+                "https://get.geojs.io/v1/ip/country/{$clientIp}.json",
+                "https://ipwho.is/{$clientIp}",
+                "https://ipinfo.io/{$clientIp}/json",
+                "https://free.freeipapi.com/api/v1/json/{$clientIp}",
+            ]
+            : [
+                // Local/private IP (e.g., 127.0.0.1 / ::1 in dev): let provider resolve caller's public IP
+                "https://get.geojs.io/v1/ip/country.json",
+                "https://ipwho.is/",
+                "https://ipinfo.io/json",
+                "https://free.freeipapi.com/api/v1/json/",
+            ];
 
         foreach ($providers as $url) {
             $ch = curl_init();
 
-            // Basic options; prefer IPv4 to avoid IPv6/DNS problems on some hosts
+            // Basic options; prefer IPv4 to avoid IPv6/DNS problems on shared hosts
             curl_setopt_array($ch, [
                 CURLOPT_URL            => $url,
                 CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_FOLLOWLOCATION => true,
-                CURLOPT_CONNECTTIMEOUT => 4,   // seconds to connect
-                CURLOPT_TIMEOUT        => 7,   // total seconds
+                CURLOPT_CONNECTTIMEOUT => 3,   // seconds to connect
+                CURLOPT_TIMEOUT        => 5,   // total seconds
                 CURLOPT_IPRESOLVE      => CURL_IPRESOLVE_V4,
                 CURLOPT_HTTPHEADER     => ['Accept: application/json'],
-                CURLOPT_USERAGENT      => 'Mozilla/5.0 (compatible; MyApp/1.0; +https://example.com)',
-                // CURLOPT_SSL_VERIFYPEER => true, // keep enabled in production
-                // CURLOPT_SSL_VERIFYHOST => 2,
+                CURLOPT_USERAGENT      => 'Mozilla/5.0 (compatible; TradityApp/1.0)',
             ]);
 
-            // Execute
             $response = curl_exec($ch);
             $errno    = curl_errno($ch);
             $err      = curl_error($ch);
@@ -1306,29 +1325,50 @@ class UserService
             curl_close($ch);
 
             if ($response === false || $errno) {
-                // Non-fatal: log and try next provider
                 error_log("IpService: cURL error for {$url} — ({$errno}) {$err}");
                 continue;
             }
 
             if ($status < 200 || $status >= 300) {
-                // Non-200 responses (403, 429, 500, etc)
                 error_log("IpService: HTTP status {$status} from {$url}");
                 continue;
             }
 
             $decoded = json_decode($response, true);
-            if (json_last_error() !== JSON_ERROR_NONE) {
+            if (json_last_error() !== JSON_ERROR_NONE || !is_array($decoded)) {
                 error_log("IpService: invalid JSON from {$url}: " . json_last_error_msg());
                 continue;
             }
 
-            // Got valid JSON — return it
-            return $decoded ?? [];
+            // Skip explicit provider errors (e.g., ipwho.is {"success": false})
+            if (isset($decoded['success']) && $decoded['success'] === false) {
+                error_log("IpService: provider returned error from {$url}: " . ($decoded['message'] ?? 'unknown'));
+                continue;
+            }
+
+            // Normalize countryCode across all providers
+            $rawCountryCode = $decoded['countryCode']
+                ?? $decoded['country_code']
+                ?? (isset($decoded['country']) && is_string($decoded['country']) && strlen(trim($decoded['country'])) === 2 ? $decoded['country'] : '');
+            $countryCode = strtoupper(trim((string)$rawCountryCode));
+
+            if (strlen($countryCode) !== 2 || !ctype_alpha($countryCode) || in_array($countryCode, ['XX', 'T1'], true)) {
+                error_log("IpService: missing/invalid countryCode from {$url}");
+                continue;
+            }
+
+            $ipAddress = (string)($decoded['ipAddress'] ?? $decoded['ip'] ?? $decoded['query'] ?? ($isPublicIp ? $clientIp : ''));
+            $countryName = (string)($decoded['countryName'] ?? $decoded['country_name'] ?? $decoded['name'] ?? (isset($decoded['country']) && strlen((string)$decoded['country']) > 2 ? $decoded['country'] : ''));
+
+            return array_merge($decoded, [
+                'ipAddress'   => $ipAddress,
+                'countryCode' => $countryCode,
+                'countryName' => $countryName,
+            ]);
         }
 
-        // All providers failed — return empty array (safe fallback)
-        return [];
+        // All providers failed — return safe fallback with at least the resolved IP if public
+        return $isPublicIp ? ['ipAddress' => $clientIp] : [];
     }
 
     // Option 3: Login with Passkey (WebAuthn)
