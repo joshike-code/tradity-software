@@ -1,0 +1,2 @@
+*Fixed Google auth bug
+*Fixed help centre link bug in dashboard profile
