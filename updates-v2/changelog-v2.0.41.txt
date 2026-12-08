@@ -1,0 +1,1 @@
+*Added new and upgraded CFDs trade system for v2
