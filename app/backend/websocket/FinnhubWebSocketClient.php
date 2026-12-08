@@ -33,6 +33,7 @@ class FinnhubWebSocketClient {
     private $noTradeThreshold = 300; // 5 minutes of no trades = market closed
     private $extraProviderSymbols = [];
     private $optionsTickCallback = null;
+    private $cfdsTickCallback = null;
     
     // Map our pair format to Finnhub symbols
     private $symbolMap = [
@@ -101,19 +102,17 @@ class FinnhubWebSocketClient {
             $this->lastTradeTime[$pair] = time();
         }
         
-        // Set up periodic timer to check for closed candles (every second)
-        $this->loop->addPeriodicTimer(1, function() {
-            $this->checkAndBroadcastClosedCandles();
-        });
-        
-        // Set up periodic timer to check market status (every 60 seconds)
-        $this->loop->addPeriodicTimer($this->marketStatusCheckInterval, function() {
-            $this->checkMarketStatus();
-        });
-        
         Logger::init('finnhub.log');
-        Logger::info("[CANDLE] Candle aggregation initialized for forex/commodity pairs");
-        Logger::info("[MARKET] Market status monitoring initialized (threshold: {$this->noTradeThreshold}s)");
+        // Only run legacy pair candle/status timers when legacy pairs are provided
+        if (!empty($pairs)) {
+            $this->loop->addPeriodicTimer(1, function() {
+                $this->checkAndBroadcastClosedCandles();
+            });
+            $this->loop->addPeriodicTimer($this->marketStatusCheckInterval, function() {
+                $this->checkMarketStatus();
+            });
+            Logger::info("[CANDLE] Candle aggregation initialized for pairs");
+        }
     }
     
     public function connect() {
@@ -143,13 +142,12 @@ class FinnhubWebSocketClient {
                 
                 // Subscribe to all forex and commodity pairs
                 $this->subscribeToPairs($conn);
-                
-                // Broadcast initial market status after connection
-                // Give it 10 seconds to receive first trades, then determine initial status
-                $this->loop->addTimer(10, function() {
-                    $this->checkMarketStatus();
-                    Logger::info("[MARKET] Initial market status check completed");
-                });
+
+                if (!empty($this->pairs)) {
+                    $this->loop->addTimer(10, function() {
+                        $this->checkMarketStatus();
+                    });
+                }
                 
                 $conn->on('message', function($msg) {
                     $this->handleFinnhubMessage($msg);
@@ -199,6 +197,10 @@ class FinnhubWebSocketClient {
 
     public function setOptionsTickCallback(callable $cb): void {
         $this->optionsTickCallback = $cb;
+    }
+
+    public function setCfdsTickCallback(callable $cb): void {
+        $this->cfdsTickCallback = $cb;
     }
 
     private function subscribeToPairs($conn) {
@@ -322,6 +324,18 @@ class FinnhubWebSocketClient {
                 } catch (\Throwable $e) {
                     Logger::error("[FINNHUB OPTIONS] Callback error: " . $e->getMessage());
                 }
+            }
+
+            if ($this->cfdsTickCallback !== null) {
+                try {
+                    ($this->cfdsTickCallback)($finnhubSymbol, $price, $timestamp);
+                } catch (\Throwable $e) {
+                    Logger::error("[FINNHUB CFDS] Callback error: " . $e->getMessage());
+                }
+            }
+
+            if (empty($this->pairs)) {
+                continue;
             }
             
             // Convert Finnhub symbol back to our pair format for CFDs (only if pair is active in CFDs)

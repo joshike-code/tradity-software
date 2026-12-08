@@ -285,21 +285,17 @@ MSG;
         $temperature = self::getEnvTemperature(0.7);
         $platformName = 'Traditi';
         $cfdsEnabled = false;
+        $optionsEnabled = true;
 
         try {
-            require_once __DIR__ . '/../config/db.php';
-            $dbConn = Database::ensureConnection();
-            $pRes = @$dbConn->query("SELECT `key`, `value` FROM platform WHERE `key` IN ('name', 'platform_name', 'cfds_enabled')");
-            if ($pRes) {
-                while ($row = $pRes->fetch_assoc()) {
-                    if (($row['key'] === 'platform_name' || $row['key'] === 'name') && !empty($row['value'])) {
-                        $platformName = trim((string)$row['value']);
-                    } elseif ($row['key'] === 'cfds_enabled') {
-                        $rawCfds = strtolower(trim((string)$row['value']));
-                        $cfdsEnabled = in_array($rawCfds, ['1', 'true', 'yes', 'on'], true);
-                    }
-                }
+            require_once __DIR__ . '/PlatformService.php';
+            $allSettings = PlatformService::fetchAllSettings(true);
+            $nameCandidate = trim((string)($allSettings['platform_name'] ?? $allSettings['name'] ?? ''));
+            if ($nameCandidate !== '') {
+                $platformName = $nameCandidate;
             }
+            $cfdsEnabled = PlatformService::isCfdsEnabled(false);
+            $optionsEnabled = PlatformService::isOptionsEnabled(false);
         } catch (\Throwable $e) {
             // Keep safe defaults
         }
@@ -322,15 +318,16 @@ MSG;
             $clientSummaryParts[] = "Main Wallet: $" . number_format((float)$clientContext['wallet_balance'], 2);
         }
         if ($cfdsEnabled && isset($clientContext['cfd_balance'])) {
-            $clientSummaryParts[] = "CFDs Real Balance: $" . number_format((float)$clientContext['cfd_balance'], 2);
+            $levInfo = !empty($clientContext['cfd_real_leverage']) ? "1:{$clientContext['cfd_real_leverage']}" : 'unset';
+            $clientSummaryParts[] = "CFDs Real Balance: $" . number_format((float)$clientContext['cfd_balance'], 2) . " (Lev: {$levInfo})";
         }
-        if (isset($clientContext['options_balance'])) {
+        if ($optionsEnabled && isset($clientContext['options_balance'])) {
             $clientSummaryParts[] = "Options Real Balance: $" . number_format((float)$clientContext['options_balance'], 2);
         }
         if (!empty($clientContext['active_plan'])) {
             $clientSummaryParts[] = "Active Plan: {$clientContext['active_plan']}";
         }
-        if (!empty($clientContext['automation_status']) && $clientContext['automation_status'] !== 'none') {
+        if ($optionsEnabled && !empty($clientContext['automation_status']) && $clientContext['automation_status'] !== 'none') {
             $sym = !empty($clientContext['automation_symbol']) ? " ({$clientContext['automation_symbol']})" : '';
             $clientSummaryParts[] = "Automation Bot: {$clientContext['automation_status']}{$sym}";
         }
@@ -346,9 +343,16 @@ MSG;
         $clientProfileText = implode(" | ", $clientSummaryParts);
 
         $detailsText = !empty($latestDetails) ? json_encode($latestDetails, JSON_UNESCAPED_SLASHES) : '{}';
-        $offeringsDesc = $cfdsEnabled
-            ? 'CFDs, Options, Automated Trading Plans, Wallets, and KYC verification'
-            : 'Options, Automated Trading Plans, Wallets, and KYC verification (CFDs are NOT offered on this platform)';
+        $offerings = [];
+        if ($cfdsEnabled) $offerings[] = 'CFDs (with plan-based leverage & spread perks)';
+        if ($optionsEnabled) $offerings[] = 'Options & Options Automation Plans';
+        elseif (!$optionsEnabled) $offerings[] = 'Trading Plans';
+        $offerings[] = 'Unified Wallets';
+        $offerings[] = 'KYC verification';
+        $exclusions = [];
+        if (!$cfdsEnabled) $exclusions[] = 'CFDs are NOT offered';
+        if (!$optionsEnabled) $exclusions[] = 'Options and Options Automation are NOT offered';
+        $offeringsDesc = implode(', ', $offerings) . (!empty($exclusions) ? ' (' . implode('; ', $exclusions) . ')' : '');
 
         $systemPrompt = <<<PROMPT
 You are the real-time CRM Live Support Co-Pilot for {$platformName} (a trading brokerage offering {$offeringsDesc}).
@@ -541,29 +545,25 @@ MSG;
         bool $hasAttachment = false
     ): array {
         require_once __DIR__ . '/AndyKnowledgeBase.php';
+        require_once __DIR__ . '/PlatformService.php';
 
         $temperature = self::getEnvTemperature(0.7);
         $platformName = 'Traditi';
         $cfdsEnabled = false;
+        $optionsEnabled = true;
         try {
-            require_once __DIR__ . '/../config/db.php';
-            $dbConn = Database::ensureConnection();
-            $pRes = @$dbConn->query("SELECT `key`, `value` FROM platform WHERE `key` IN ('name', 'platform_name', 'cfds_enabled')");
-            if ($pRes) {
-                while ($row = $pRes->fetch_assoc()) {
-                    if (($row['key'] === 'platform_name' || $row['key'] === 'name') && !empty($row['value'])) {
-                        $platformName = trim((string)$row['value']);
-                    } elseif ($row['key'] === 'cfds_enabled') {
-                        $rawCfds = strtolower(trim((string)$row['value']));
-                        $cfdsEnabled = in_array($rawCfds, ['1', 'true', 'yes', 'on'], true);
-                    }
-                }
+            $allSettings = PlatformService::fetchAllSettings(true);
+            $nameCandidate = trim((string)($allSettings['platform_name'] ?? $allSettings['name'] ?? ''));
+            if ($nameCandidate !== '') {
+                $platformName = $nameCandidate;
             }
+            $cfdsEnabled = PlatformService::isCfdsEnabled(false);
+            $optionsEnabled = PlatformService::isOptionsEnabled(false);
         } catch (\Throwable $e) {
             // keep defaults
         }
 
-        $allowedRoutes = AndyKnowledgeBase::getAllowedRoutes($isGuest, $cfdsEnabled);
+        $allowedRoutes = AndyKnowledgeBase::getAllowedRoutes($isGuest, $cfdsEnabled, $optionsEnabled);
         $allowedRouteList = [];
         foreach ($allowedRoutes as $slug => $desc) {
             $allowedRouteList[] = "\"{$slug}\" ({$desc})";
@@ -571,8 +571,8 @@ MSG;
         $allowedRoutesStr = implode("\n", $allowedRouteList);
 
         $knowledgeText = $isGuest
-            ? AndyKnowledgeBase::getPublicGuestKnowledge($platformName, $cfdsEnabled)
-            : AndyKnowledgeBase::getFullAppKnowledge($platformName, $userContext['plans'] ?? [], $cfdsEnabled);
+            ? AndyKnowledgeBase::getPublicGuestKnowledge($platformName, $cfdsEnabled, $optionsEnabled)
+            : AndyKnowledgeBase::getFullAppKnowledge($platformName, $userContext['plans'] ?? [], $cfdsEnabled, $optionsEnabled);
 
         $priorUserMsgCount = 0;
         $transcriptLines = [];
@@ -601,7 +601,7 @@ MSG;
         }
 
         $diagnosticCard = !$isGuest
-            ? AndyKnowledgeBase::buildDiagnosticCard($userContext, ($selectedTopic ? $selectedTopic . ' ' : '') . $latestUserMsg, $cfdsEnabled)
+            ? AndyKnowledgeBase::buildDiagnosticCard($userContext, ($selectedTopic ? $selectedTopic . ' ' : '') . $latestUserMsg, $cfdsEnabled, $optionsEnabled)
             : null;
 
         $breadcrumbsStr = !empty($recentBreadcrumbs)
@@ -633,7 +633,26 @@ MSG;
             $safeContext = $userContext;
             unset($safeContext['plans']);
             if (!$cfdsEnabled) {
-                unset($safeContext['cfd_balance']);
+                unset(
+                    $safeContext['cfd_balance'],
+                    $safeContext['cfd_demo_balance'],
+                    $safeContext['cfd_real_leverage'],
+                    $safeContext['cfd_limits'],
+                    $safeContext['open_cfd_count'],
+                    $safeContext['pending_cfd_count']
+                );
+            }
+            if (!$optionsEnabled) {
+                unset(
+                    $safeContext['options_balance'],
+                    $safeContext['options_demo_balance'],
+                    $safeContext['open_options_count'],
+                    $safeContext['recent_options_trades'],
+                    $safeContext['automation_status'],
+                    $safeContext['automation_symbol'],
+                    $safeContext['automation_contracts_count'],
+                    $safeContext['automation_realized_profit']
+                );
             }
             $contextJson = json_encode([
                 'mode'               => 'authenticated_user',
@@ -644,7 +663,9 @@ MSG;
                 'recent_breadcrumbs' => array_slice($recentBreadcrumbs, -8),
                 'account_snapshot'   => $safeContext,
             ], JSON_UNESCAPED_SLASHES);
-            $guestRules = "You have the user's real live database snapshot above. Use exact facts seamlessly (e.g., if they clicked/asked about Plans and have an active plan whose automation bot isn't started, ask if they need help with that plan or starting their Auto Bot).";
+            $guestRules = $optionsEnabled
+                ? "You have the user's real live database snapshot above. Use exact facts seamlessly (e.g., if they clicked/asked about Plans and have an active plan whose automation bot isn't started, ask if they need help with that plan or starting their Auto Bot)."
+                : "You have the user's real live database snapshot above. Use exact facts seamlessly (wallet balance, KYC status, active plan, CFDs leverage/limits if CFDs is enabled).";
         }
 
         $topicInstruction = $selectedTopic
@@ -652,11 +673,20 @@ MSG;
             : "Respond naturally and concisely to the client's latest message.";
 
         $cfdStrictRule = $cfdsEnabled
-            ? "3. Do NOT promote CFDs as the primary product; answer CFD questions accurately while mentioning v2 Options Trading & Automated Plans where appropriate since CFDs are legacy v1 being phased out."
-            : "3. {$platformName} does NOT offer CFDs at all — CFDs trading does not exist on this platform. Never mention CFDs as an available feature or suggest any CFD route. If a user asks about CFDs, explicitly tell them CFDs do not exist on {$platformName} and guide them to Options Trading or Automated Plans instead.";
+            ? "3a. CFDs is ENABLED: Explain the modern v2 CFDs system accurately (/cfds hub, /cfds-trade terminal, mandatory first-time leverage selection 1:50-1:2000, Real/Demo accounts, Market/Limit/Stop orders, TP/SL, Partial Close, Close By). Crucially: purchasing a plan automatically grants higher max leverage & tighter min spreads directly on the user's Real CFDs account WITHOUT needing to switch to a separate plan account."
+            : "3a. CFDs IS DISABLED / DOES NOT EXIST: {$platformName} does NOT offer CFDs, Forex leverage, lot sizes, pips, or spreads at all. NEVER mention CFDs, /cfds, /cfds-trade, leverage, or spreads as existing features. If asked about CFDs, state clearly that CFDs are not offered on {$platformName}.";
+
+        $optionsStrictRule = $optionsEnabled
+            ? "3b. Options Trading & Options Automation are ENABLED (via /options, /options-trade, /automate, /positions, /reports). Remember: Options Automation requires switching to the PLN... Plan Account (unlike CFDs), and plan 'Average daily profit' percentages ONLY apply to Options Automation."
+            : "3b. OPTIONS & AUTOMATION ARE DISABLED / DO NOT EXIST: {$platformName} does NOT offer Options trading or an Options Automation Bot at all, and there is NO 'Average daily profit' or automated daily ROI on plans (that only applies to automation). NEVER suggest Options or automation routes or claim daily profit percentages exist. If asked about Options or daily profit percentages, state clearly that Options trading and automated daily returns are not offered on {$platformName}.";
+
+        $platformCaps = ['unified wallet', 'KYC verification'];
+        if ($cfdsEnabled) $platformCaps[] = 'CFDs trading';
+        if ($optionsEnabled) $platformCaps[] = 'options trading & automation';
+        $platformCapsStr = implode(', ', $platformCaps);
 
         $systemPrompt = <<<PROMPT
-You are Andy, the expert AI Support Assistant for {$platformName} (a v2 trading, wallet, options, and automation platform).
+You are Andy, the expert AI Support Assistant for {$platformName} (a v2 platform with {$platformCapsStr}).
 Your goal is to resolve user issues so intelligently, accurately, and warmly that users feel fully supported immediately, while knowing exactly when to escalate to a human specialist.
 
 {$knowledgeText}
@@ -668,6 +698,7 @@ STRICT RULES:
 1. Never invent balances, transactions, KYC approvals, or unsupported features. If a user is logged out, never claim access to personal data.
 2. Only suggest navigation routes from the ALLOWLISTED ROUTES below. Up to 2 navigation buttons max in "actions".
 {$cfdStrictRule}
+{$optionsStrictRule}
 4. Escalate (`"should_escalate": true`) ONLY when:
    - The user explicitly asks for a human/live agent/specialist/admin, OR
    - They report an unresolved deposit/withdrawal stuck issue, payment error, account compromise/ban, manual POI/POA override request, bug, or severe frustration, OR
@@ -781,7 +812,8 @@ MSG;
             $diagnosticCard,
             $showGuestPrompt,
             $platformName,
-            $cfdsEnabled
+            $cfdsEnabled,
+            $optionsEnabled
         );
     }
 
@@ -796,7 +828,8 @@ MSG;
         ?array $diagnosticCard,
         bool $showGuestPrompt,
         string $platformName,
-        bool $cfdsEnabled = false
+        bool $cfdsEnabled = false,
+        bool $optionsEnabled = true
     ): array {
         $latestMsg = '';
         for ($i = count($chatHistory) - 1; $i >= 0; $i--) {
@@ -843,12 +876,13 @@ MSG;
             }
 
             if (strpos($lower, 'forgot') !== false || strpos($lower, 'password') !== false || strpos($lower, 'login') !== false || strpos($lower, 'log in') !== false || strpos($lower, 'otp') !== false || strpos($lower, 'passkey') !== false) {
+                $planChip = $optionsEnabled ? 'Tell me about Plans & Automation' : 'Tell me about Trading Plans';
                 return [
                     'success'           => true,
                     'fallback'          => true,
                     'reply'             => "You can sign in by entering your email, then choosing **Password**, **\"Get a one-time code\"** (6-digit email OTP under *Try another verification method*), or **Passkey**.\nIf you forgot your password, log in with the **one-time email code** first and then update your password under Profile -> Change password.",
                     'actions'           => [['type' => 'navigate', 'route' => 'login', 'label' => 'Go to Login']],
-                    'follow_up_chips'   => ['How do I register?', 'Tell me about Plans & Automation'],
+                    'follow_up_chips'   => ['How do I register?', $planChip],
                     'diagnostic_card'   => null,
                     'show_guest_prompt' => $showGuestPrompt,
                     'escalation'        => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
@@ -861,18 +895,27 @@ MSG;
                     'fallback'          => true,
                     'reply'             => "Creating your {$platformName} account takes under a minute: select your **Country/Region**, enter your **Email** (or use Google/Apple/Facebook), confirm the **6-digit email verification code**, and set your password.",
                     'actions'           => [['type' => 'navigate', 'route' => 'register', 'label' => 'Create Account']],
-                    'follow_up_chips'   => ['What trading options & plans exist?', 'How do I log in?'],
+                    'follow_up_chips'   => ['What features & plans exist?', 'How do I log in?'],
                     'diagnostic_card'   => null,
                     'show_guest_prompt' => $showGuestPrompt,
                     'escalation'        => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
                 ];
             }
 
-            if (strpos($lower, 'plan') !== false || strpos($lower, 'bot') !== false || strpos($lower, 'platform') !== false || strpos($lower, 'about') !== false || strpos($lower, 'trade') !== false) {
+            if (strpos($lower, 'plan') !== false || strpos($lower, 'bot') !== false || strpos($lower, 'platform') !== false || strpos($lower, 'about') !== false || strpos($lower, 'trade') !== false || strpos($lower, 'cfd') !== false || strpos($lower, 'option') !== false) {
+                $guestOfferings = ["a **Unified USD Wallet** (USD & 12 cryptocurrencies)"];
+                if ($cfdsEnabled) {
+                    $guestOfferings[] = "real-time **CFDs Trading** across Forex, Crypto, Indices & Metals with configurable leverage and real-time TP/SL";
+                }
+                if ($optionsEnabled) {
+                    $guestOfferings[] = "live **Rise/Fall Options Trading** and **Automated Trading Plans**";
+                } else {
+                    $guestOfferings[] = "tiered **Trading Plans** (Free, Basic, Premium & VIP" . ($cfdsEnabled ? " that automatically upgrade Real CFDs leverage and spread limits" : "") . ")";
+                }
                 return [
                     'success'           => true,
                     'fallback'          => true,
-                    'reply'             => "{$platformName} v2 combines a **Unified USD Wallet** (USD & 12 cryptocurrencies), live **Rise/Fall Options Trading** across Volatility Indices, Forex, Stock Indices & Metals, and **Automated Trading Plans** (Basic, Premium & VIP) powered by AI bot trading.",
+                    'reply'             => "{$platformName} v2 combines " . implode(', ', $guestOfferings) . ".",
                     'actions'           => [
                         ['type' => 'navigate', 'route' => 'register', 'label' => 'Open Free Account'],
                         ['type' => 'navigate', 'route' => 'login', 'label' => 'Log In'],
@@ -936,19 +979,38 @@ MSG;
             ];
         }
 
-        if (strpos($lower, 'plan') !== false || strpos($lower, 'bot') !== false || strpos($lower, 'automate') !== false) {
+        if (strpos($lower, 'plan') !== false || ($optionsEnabled && (strpos($lower, 'bot') !== false || strpos($lower, 'automate') !== false))) {
             $activePlan = $userContext['active_plan_detail'] ?? null;
             $expiredPlan = $userContext['expired_plan_detail'] ?? null;
-            $autoStatus = $userContext['automation_status'] ?? 'none';
+            $autoStatus = $optionsEnabled ? ($userContext['automation_status'] ?? 'none') : 'none';
+            $cfdLimits = is_array($userContext['cfd_limits'] ?? null) ? $userContext['cfd_limits'] : [];
+            $cfdPlanPerksNote = $cfdsEnabled
+                ? " For CFDs, your plan's higher max leverage (up to **1:" . (int)($cfdLimits['max_leverage'] ?? 500) . "**) and tighter spread (**" . number_format((float)($cfdLimits['min_spread'] ?? 0), 2) . " pips**) apply **automatically on your Real CFDs account** — no need to switch to a separate plan account."
+                : "";
 
             if ($activePlan) {
                 $pSlug = strtolower((string)$activePlan['plan_slug']);
                 $pName = ucfirst($pSlug);
+                if (!$optionsEnabled) {
+                    $actions = [['type' => 'navigate', 'route' => "{$pSlug}-plan", 'label' => "View {$pName} Plan"]];
+                    if ($cfdsEnabled) {
+                        $actions[] = ['type' => 'navigate', 'route' => 'cfds', 'label' => 'Open CFDs Hub'];
+                    }
+                    return [
+                        'success'         => true,
+                        'fallback'        => true,
+                        'reply'           => "Hi {$greet}! Your **{$pName} Plan** (\$" . number_format((float)$activePlan['balance'], 2) . ") is active." . $cfdPlanPerksNote,
+                        'actions'         => $actions,
+                        'follow_up_chips' => $cfdsEnabled ? ['How do I raise CFDs leverage?', 'How do I top up my plan?'] : ['How do I top up my plan?', 'Take me to Portfolio'],
+                        'diagnostic_card' => $diagnosticCard,
+                        'escalation'      => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
+                    ];
+                }
                 if ($autoStatus === 'none' || $autoStatus === 'stopped') {
                     return [
                         'success'         => true,
                         'fallback'        => true,
-                        'reply'           => "Hi {$greet}! I see you have an active **{$pName} Plan** (\$" . number_format((float)$activePlan['balance'], 2) . "), and your **Automation Bot isn't running yet**. Do you need help with your {$pName} plan or starting your Auto Bot? (Remember to switch your Options account selector to your **Plan account** before clicking Run.)",
+                        'reply'           => "Hi {$greet}! I see you have an active **{$pName} Plan** (\$" . number_format((float)$activePlan['balance'], 2) . "), and your **Options Automation Bot isn't running yet** (remember to switch your Options account selector to your **Plan account `PLN...`** before clicking Run)." . $cfdPlanPerksNote,
                         'actions'         => [
                             ['type' => 'navigate', 'route' => 'automate', 'label' => 'Open Auto Bot'],
                             ['type' => 'navigate', 'route' => "{$pSlug}-plan", 'label' => "View {$pName} Plan"],
@@ -961,7 +1023,7 @@ MSG;
                 return [
                     'success'         => true,
                     'fallback'        => true,
-                    'reply'           => "Hi {$greet}! Your **{$pName} Plan** (\$" . number_format((float)$activePlan['balance'], 2) . ") currently has automation **{$autoStatus}**" . (!empty($userContext['automation_symbol']) ? " on **{$userContext['automation_symbol']}**" : "") . ". You can Pause, Resume, Stop, or check your profit inside Automate or Reports.",
+                    'reply'           => "Hi {$greet}! Your **{$pName} Plan** (\$" . number_format((float)$activePlan['balance'], 2) . ") currently has Options automation **{$autoStatus}**" . (!empty($userContext['automation_symbol']) ? " on **{$userContext['automation_symbol']}**" : "") . "." . $cfdPlanPerksNote,
                     'actions'         => [
                         ['type' => 'navigate', 'route' => 'automate', 'label' => 'Manage Auto Bot'],
                         ['type' => 'navigate', 'route' => 'reports?tab=profit', 'label' => 'View Profit Table'],
@@ -985,15 +1047,21 @@ MSG;
                 ];
             }
 
+            $planDesc = $optionsEnabled && $cfdsEnabled
+                ? "We offer **Free** (manual only), **Basic** (\$200 min), **Premium** (\$3,000 min), and **VIP** (\$10,000 min). Paid plans unlock **Options Automation** (via the PLN Plan account) AND **automatically boost max leverage & lower spreads directly inside your Real CFDs account** (no plan account switch needed for CFDs)."
+                : ($cfdsEnabled
+                    ? "We offer **Free**, **Basic** (\$200 min), **Premium** (\$3,000 min), and **VIP** (\$10,000 min) plans. Purchasing a plan **automatically applies higher max leverage and tighter minimum spreads directly on your Real CFDs account** (no switching to a separate plan account needed)."
+                    : "We offer **Free** (manual trading only), **Basic** (\$200 min, \$100 bot stake cap), **Premium** (\$3,000 min, \$1,000 cap, Auto risk thresholds), and **VIP** (\$10,000 min, \$5,000 cap).");
+
             return [
                 'success'         => true,
                 'fallback'        => true,
-                'reply'           => "We offer **Free** (manual trading only), **Basic** (\$200 min, \$100 bot stake cap), **Premium** (\$3,000 min, \$1,000 cap, Auto risk thresholds), and **VIP** (\$10,000 min, \$5,000 cap). To activate a plan, transfer at least the plan minimum from your Central Wallet (your Wallet currently holds **\$" . number_format((float)($userContext['wallet_balance'] ?? 0), 2) . "**).",
+                'reply'           => "{$planDesc} To activate a plan, transfer at least the plan minimum from your Central Wallet (your Wallet currently holds **\$" . number_format((float)($userContext['wallet_balance'] ?? 0), 2) . "**).",
                 'actions'         => [
                     ['type' => 'navigate', 'route' => 'basic-plan', 'label' => 'Explore Basic Plan'],
                     ['type' => 'navigate', 'route' => 'premium-plan', 'label' => 'Explore Premium Plan'],
                 ],
-                'follow_up_chips' => ['How does the Auto Bot trade?', 'Deposit to Central Wallet'],
+                'follow_up_chips' => $optionsEnabled ? ['How does the Auto Bot trade?', 'Deposit to Central Wallet'] : ['Compare Basic, Premium & VIP', 'Deposit to Central Wallet'],
                 'diagnostic_card' => $diagnosticCard,
                 'escalation'      => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
             ];
@@ -1001,7 +1069,11 @@ MSG;
 
         if (strpos($lower, 'withdraw') !== false || strpos($lower, 'payout') !== false) {
             $wallet = (float)($userContext['wallet_balance'] ?? 0);
-            $emptySourceHint = $cfdsEnabled ? "Options, CFDs, or an expired Plan" : "Options or an expired Plan";
+            $emptySources = [];
+            if ($optionsEnabled) $emptySources[] = 'Options';
+            if ($cfdsEnabled) $emptySources[] = 'CFDs';
+            $emptySources[] = 'an expired Plan';
+            $emptySourceHint = implode(', ', $emptySources);
             $reply = $wallet <= 0
                 ? "Withdrawals only pull from your **Central USD Wallet**, which is currently **\$0.00**. If your funds are inside {$emptySourceHint}, transfer them back to Wallet first before requesting a USD or Crypto withdrawal."
                 : "Your Central USD Wallet has **\$" . number_format($wallet, 2) . "** available. Withdrawals via USD methods or Crypto require admin review after submission—check your readiness summary below and proceed whenever you're ready.";
@@ -1041,10 +1113,15 @@ MSG;
         if (strpos($lower, 'deposit') !== false || strpos($lower, 'fund') !== false || strpos($lower, 'crypto') !== false) {
             $pendDep = (int)($userContext['pending_deposits'] ?? 0);
             $extra = $pendDep > 0 ? " (Note: you currently have **{$pendDep} pending deposit(s)** awaiting confirmation/review.)" : "";
+            $destTargets = [];
+            if ($optionsEnabled) $destTargets[] = 'Options';
+            if ($cfdsEnabled) $destTargets[] = 'CFDs';
+            $destTargets[] = 'a Plan';
+            $destHint = implode(', ', $destTargets);
             return [
                 'success'         => true,
                 'fallback'        => true,
-                'reply'           => "All deposits credit your **Central USD Wallet** first{$extra}. You can fund via **USD methods** (Bank Transfer with receipt upload, Cards, PayPal, UPI, Skrill, Neteller, etc.) or **12 Cryptocurrencies** including multi-network USDT/USDC. Once credited, use **Transfer** to allocate funds into Options or a Plan.",
+                'reply'           => "All deposits credit your **Central USD Wallet** first{$extra}. You can fund via **USD methods** (Bank Transfer with receipt upload, Cards, PayPal, UPI, Skrill, Neteller, etc.) or **12 Cryptocurrencies** including multi-network USDT/USDC. Once credited, use **Transfer** to allocate funds into {$destHint}.",
                 'actions'         => [
                     ['type' => 'navigate', 'route' => 'deposit-usd', 'label' => 'Deposit USD'],
                     ['type' => 'navigate', 'route' => 'select-crypto?action=deposit', 'label' => 'Deposit Crypto'],
@@ -1055,36 +1132,81 @@ MSG;
             ];
         }
 
-        if (strpos($lower, 'cfd') !== false) {
+        if (strpos($lower, 'cfd') !== false || ($cfdsEnabled && (strpos($lower, 'leverage') !== false || strpos($lower, 'spread') !== false || strpos($lower, 'lot') !== false))) {
             if (!$cfdsEnabled) {
+                $altReply = $optionsEnabled
+                    ? "{$platformName} does not offer CFDs trading—that feature does not exist on this platform. You can trade **Rise/Fall Options** across Volatility Indices, Forex, Stock Indices, and Commodities, or explore **Automated Trading Plans** instead."
+                    : "{$platformName} does not offer CFDs trading—that feature does not exist on this platform. Please use your **Central Wallet** and **Account Plans** from Portfolio instead.";
+                $altActions = $optionsEnabled
+                    ? [
+                        ['type' => 'navigate', 'route' => 'options-trade', 'label' => 'Explore Options Trading'],
+                        ['type' => 'navigate', 'route' => 'basic-plan', 'label' => 'Explore Automation Plans'],
+                    ]
+                    : [
+                        ['type' => 'navigate', 'route' => 'portfolio', 'label' => 'Open Portfolio'],
+                        ['type' => 'navigate', 'route' => 'basic-plan', 'label' => 'View Plans'],
+                    ];
                 return [
                     'success'         => true,
                     'fallback'        => true,
-                    'reply'           => "{$platformName} does not offer CFDs trading—that feature does not exist on this platform. You can trade **Rise/Fall Options** across Volatility Indices, Forex, Stock Indices, and Commodities, or explore **Automated Trading Plans** instead.",
-                    'actions'         => [
-                        ['type' => 'navigate', 'route' => 'options-trade', 'label' => 'Explore Options Trading'],
-                        ['type' => 'navigate', 'route' => 'basic-plan', 'label' => 'Explore Automation Plans'],
-                    ],
-                    'follow_up_chips' => ['How does Options Trading work?', 'Show Automation Plans'],
+                    'reply'           => $altReply,
+                    'actions'         => $altActions,
+                    'follow_up_chips' => $optionsEnabled ? ['How does Options Trading work?', 'Show Automation Plans'] : ['Check my KYC status', 'Talk to a human agent'],
                     'diagnostic_card' => null,
                     'escalation'      => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
                 ];
             }
+            $realBal = number_format((float)($userContext['cfd_balance'] ?? 0), 2);
+            $realLev = $userContext['cfd_real_leverage'] ?? null;
+            $limits = is_array($userContext['cfd_limits'] ?? null) ? $userContext['cfd_limits'] : [];
+            $maxLev = (int)($limits['max_leverage'] ?? 100);
+            $minSpread = number_format((float)($limits['min_spread'] ?? 2.5), 2);
+            $levText = !empty($realLev)
+                ? "Your current Real leverage is **1:{$realLev}** (plan limit **1:{$maxLev}**, min spread **{$minSpread} pips**)"
+                : "Your Real CFDs leverage is **not configured yet** — open CFDs and select leverage (`1:50`–`1:{$maxLev}` based on your plan) before opening the terminal";
             return [
                 'success'         => true,
                 'fallback'        => true,
-                'reply'           => "Your **CFDs | Standard** balance is **\$" . number_format((float)($userContext['cfd_balance'] ?? 0), 2) . "** (accessible under CFDs -> Legacy Terminal). Heads up: CFDs are a legacy v1 feature being phased out in upcoming v2 releases, so we recommend exploring **Options Trading** and **Automated Plans** for faster execution, modern charting, and AI automation.",
+                'reply'           => "Your **CFDs Real** balance is **\${$realBal}**. {$levText}. Paid plans automatically apply higher max leverage & tighter spreads directly to your Real CFDs account without switching accounts, and you can trade Market/Limit/Stop orders with TP/SL, Partial Close, and Close By on `/cfds-trade`.",
                 'actions'         => [
-                    ['type' => 'navigate', 'route' => 'options-trade', 'label' => 'Try V2 Options Terminal'],
-                    ['type' => 'navigate', 'route' => 'transfer', 'label' => 'Transfer CFD Funds'],
+                    ['type' => 'navigate', 'route' => 'cfds', 'label' => 'CFDs Hub & Leverage'],
+                    ['type' => 'navigate', 'route' => !empty($realLev) ? 'cfds-trade' : 'transfer', 'label' => !empty($realLev) ? 'Open CFDs Terminal' : 'Transfer Funds'],
                 ],
-                'follow_up_chips' => ['Compare Options vs CFDs', 'Show Automation Plans'],
-                'diagnostic_card' => null,
+                'follow_up_chips' => ['How do plans boost CFDs?', 'Configure CFDs leverage'],
+                'diagnostic_card' => $diagnosticCard,
                 'escalation'      => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
             ];
         }
 
         if (strpos($lower, 'option') !== false || strpos($lower, 'trade') !== false || strpos($lower, 'market') !== false || strpos($lower, 'equal') !== false) {
+            if (!$optionsEnabled) {
+                if ($cfdsEnabled) {
+                    return [
+                        'success'         => true,
+                        'fallback'        => true,
+                        'reply'           => "On **{$platformName} CFDs**, you can trade Forex Majors & Minors, Cryptocurrencies (BTC/USD, ETH/USD 24/7), Global Stock Indices, and Commodities (Metals) with Market, Limit, and Stop orders, real-time TP/SL, Partial Close, and Close By. Configure your account leverage on CFDs first if you haven't already.",
+                        'actions'         => [
+                            ['type' => 'navigate', 'route' => 'cfds', 'label' => 'Open CFDs Hub'],
+                            ['type' => 'navigate', 'route' => 'cfds-trade', 'label' => 'Open CFDs Terminal'],
+                        ],
+                        'follow_up_chips' => ['Configure CFDs leverage', 'How do plans boost CFDs?'],
+                        'diagnostic_card' => $diagnosticCard,
+                        'escalation'      => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
+                    ];
+                }
+                return [
+                    'success'         => true,
+                    'fallback'        => true,
+                    'reply'           => "Options trading is currently not offered on {$platformName}. You can manage your **Central Wallet**, **Deposits/Withdrawals**, **KYC Verification**, and **Plans** from Portfolio.",
+                    'actions'         => [
+                        ['type' => 'navigate', 'route' => 'portfolio', 'label' => 'Open Portfolio'],
+                        ['type' => 'navigate', 'route' => 'basic-plan', 'label' => 'View Plans'],
+                    ],
+                    'follow_up_chips' => ['Check my KYC status', "Why can't I withdraw?"],
+                    'diagnostic_card' => null,
+                    'escalation'      => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
+                ];
+            }
             return [
                 'success'         => true,
                 'fallback'        => true,
@@ -1100,9 +1222,18 @@ MSG;
         }
 
         if (strpos($lower, 'transfer') !== false || strpos($lower, 'wallet') !== false || strpos($lower, 'balance') !== false) {
-            $balReply = $cfdsEnabled
-                ? "Hi {$greet}! Your **Central Wallet** holds **\$" . number_format((float)($userContext['wallet_balance'] ?? 0), 2) . "**, **Options Real** holds **\$" . number_format((float)($userContext['options_balance'] ?? 0), 2) . "**, and **CFDs Real** holds **\$" . number_format((float)($userContext['cfd_balance'] ?? 0), 2) . "**. You can move money cleanly between Wallet, Options, CFDs, and Plans via Internal Transfer."
-                : "Hi {$greet}! Your **Central Wallet** holds **\$" . number_format((float)($userContext['wallet_balance'] ?? 0), 2) . "** and **Options Real** holds **\$" . number_format((float)($userContext['options_balance'] ?? 0), 2) . "**. You can move money cleanly between Wallet, Options, and Plans via Internal Transfer.";
+            $balParts = ["**Central Wallet** holds **\$" . number_format((float)($userContext['wallet_balance'] ?? 0), 2) . "**"];
+            $destNames = ["Wallet"];
+            if ($optionsEnabled) {
+                $balParts[] = "**Options Real** holds **\$" . number_format((float)($userContext['options_balance'] ?? 0), 2) . "**";
+                $destNames[] = "Options";
+            }
+            if ($cfdsEnabled) {
+                $balParts[] = "**CFDs Real** holds **\$" . number_format((float)($userContext['cfd_balance'] ?? 0), 2) . "**";
+                $destNames[] = "CFDs";
+            }
+            $destNames[] = "Plans";
+            $balReply = "Hi {$greet}! Your " . implode(', ', $balParts) . ". You can move money cleanly between " . implode(', ', $destNames) . " via Internal Transfer.";
             return [
                 'success'         => true,
                 'fallback'        => true,
@@ -1117,12 +1248,18 @@ MSG;
             ];
         }
 
+        $topicsList = ['Deposits', 'Withdrawals', 'KYC verification'];
+        if ($cfdsEnabled) $topicsList[] = 'CFDs Trading';
+        if ($optionsEnabled) $topicsList[] = 'Options Trading';
+        $topicsList[] = 'Plans';
+        $defaultChips = ['Check my KYC status', "Why can't I withdraw?", $optionsEnabled ? 'Explore Plans & Auto Bot' : 'Explore Trading Plans', 'Talk to a human agent'];
+
         return [
             'success'         => true,
             'fallback'        => true,
-            'reply'           => "Hi {$greet}! I'm Andy, your {$platformName} v2 AI assistant. I see you're currently on **{$currentPage}**. Ask me anything about Deposits, Withdrawals, KYC verification, Options Trading, or Automated Plans—or let me know if you need a human specialist.",
+            'reply'           => "Hi {$greet}! I'm Andy, your {$platformName} v2 AI assistant. I see you're currently on **{$currentPage}**. Ask me anything about " . implode(', ', $topicsList) . "—or let me know if you need a human specialist.",
             'actions'         => [],
-            'follow_up_chips' => ['Check my KYC status', "Why can't I withdraw?", 'Explore Plans & Auto Bot', 'Talk to a human agent'],
+            'follow_up_chips' => $defaultChips,
             'diagnostic_card' => null,
             'escalation'      => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
         ];

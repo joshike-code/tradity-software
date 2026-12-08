@@ -51,6 +51,7 @@ class PlatformService {
 
         $settings['paymento_configured'] = $paymentoConfigured;
         $settings['cfds_enabled'] = self::isCfdsEnabled(false) ? '1' : '0';
+        $settings['options_enabled'] = self::isOptionsEnabled(false) ? '1' : '0';
         $settings['available_payment_methods'] = [
             'card'          => $cardAvailable,
             'paypal'        => $settings['paypal_available'],
@@ -152,19 +153,45 @@ class PlatformService {
             $settings['crypto_payment_system'] = 'manual';
         }
 
-        // Remove deprecated AI settings moved to .env or retired
+        // Remove deprecated AI and legacy default leverage settings
         unset(
             $settings['ai_temperature'],
             $settings['ai_autonomy'],
             $settings['ai_suggestions_enabled'],
-            $settings['ai_default_expiry']
+            $settings['ai_default_expiry'],
+            $settings['default_leverage']
         );
 
         if (!isset($settings['cfds_enabled'])) {
-            $settings['cfds_enabled'] = '0';
+            $cfdsFlag = '0';
+            try {
+                $cfdRes = $conn->query("SELECT cfds_enabled FROM cfds_settings WHERE id = 1 LIMIT 1");
+                if ($cfdRes && ($cfdRow = $cfdRes->fetch_assoc())) {
+                    $cfdsFlag = ((int)($cfdRow['cfds_enabled'] ?? 0) === 1) ? '1' : '0';
+                }
+            } catch (\Throwable $e) {
+                $cfdsFlag = '0';
+            }
+            $settings['cfds_enabled'] = $cfdsFlag;
         } else {
             $rawCfds = strtolower(trim((string)$settings['cfds_enabled']));
             $settings['cfds_enabled'] = in_array($rawCfds, ['1', 'true', 'yes', 'on'], true) ? '1' : '0';
+        }
+
+        if (!isset($settings['options_enabled'])) {
+            $optionsFlag = '1';
+            try {
+                $optRes = $conn->query("SELECT options_enabled FROM options_settings WHERE id = 1 LIMIT 1");
+                if ($optRes && ($optRow = $optRes->fetch_assoc())) {
+                    $optionsFlag = ((int)($optRow['options_enabled'] ?? 1) === 1) ? '1' : '0';
+                }
+            } catch (\Throwable $e) {
+                $optionsFlag = '1';
+            }
+            $settings['options_enabled'] = $optionsFlag;
+        } else {
+            $rawOpts = strtolower(trim((string)$settings['options_enabled']));
+            $settings['options_enabled'] = in_array($rawOpts, ['1', 'true', 'yes', 'on'], true) ? '1' : '0';
         }
 
         self::$cache = $settings;
@@ -178,6 +205,13 @@ class PlatformService {
         return in_array($raw, ['1', 'true', 'yes', 'on'], true);
     }
 
+    public static function isOptionsEnabled(bool $fresh = true): bool
+    {
+        $settings = self::fetchAllSettings($fresh);
+        $raw = strtolower(trim((string)($settings['options_enabled'] ?? '1')));
+        return in_array($raw, ['1', 'true', 'yes', 'on'], true);
+    }
+
     // DYNAMIC to allow me add in db and still update via frontend
     public static function updateSettings($settings)
     {
@@ -186,10 +220,10 @@ class PlatformService {
         $updateStmt = $conn->prepare("UPDATE platform SET `value` = ? WHERE `key` = ?");
         $insertStmt = $conn->prepare("INSERT INTO platform (`key`, `value`) VALUES (?, ?)");
 
-        $deprecatedAiKeys = ['ai_temperature', 'ai_autonomy', 'ai_suggestions_enabled', 'ai_default_expiry'];
+        $deprecatedKeys = ['ai_temperature', 'ai_autonomy', 'ai_suggestions_enabled', 'ai_default_expiry', 'default_leverage'];
 
         foreach ($settings as $key => $value) {
-            if (in_array($key, $deprecatedAiKeys, true)) {
+            if (in_array($key, $deprecatedKeys, true)) {
                 continue;
             }
             if ($key === 'crypto_payment_system' && !in_array($value, ['manual', 'paymento'], true)) {
@@ -210,6 +244,16 @@ class PlatformService {
             }
 
             self::$cache[$key] = $strVal;
+            if ($key === 'cfds_enabled') {
+                require_once __DIR__ . '/CfdsMarketService.php';
+                $enabledInt = in_array(strtolower(trim($strVal)), ['1', 'true', 'yes', 'on'], true) ? 1 : 0;
+                CfdsMarketService::syncCfdsEnabledFlagFromPlatform($enabledInt);
+            }
+            if ($key === 'options_enabled') {
+                require_once __DIR__ . '/OptionsMarketService.php';
+                $enabledInt = in_array(strtolower(trim($strVal)), ['1', 'true', 'yes', 'on'], true) ? 1 : 0;
+                OptionsMarketService::syncOptionsEnabledFlagFromPlatform($enabledInt);
+            }
         }
 
         $checkStmt->close();

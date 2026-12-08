@@ -25,6 +25,8 @@ switch ($_SERVER['REQUEST_METHOD']) {
                 TradeAccountController::switchCurrentAccount($user_id);
             } elseif($action === 'switch_options') {
                 TradeAccountController::switchOptionsMode($user_id);
+            } elseif($action === 'switch_cfds') {
+                TradeAccountController::switchCfdsMode($user_id);
             } elseif($action === 'reset') {
                 TradeAccountController::resetAccountBalance($user_id);
             } elseif($action === 'settings') {

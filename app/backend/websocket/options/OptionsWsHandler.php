@@ -22,6 +22,7 @@ class OptionsWsHandler
     private $clients;
     private $globalSettings = [];
     private $lastScheduleStates = []; // symbol => bool isClosed
+    private $lastScheduleSignatures = [];
 
     // Server-side per-connection maps keyed by $conn->resourceId
     // (avoids Ratchet AbstractConnectionDecorator::__get() by-value array copy bug)
@@ -108,6 +109,9 @@ class OptionsWsHandler
                 $this->priceEngine->getFinnhubFeedState($sym)
             );
             $this->lastScheduleStates[$sym] = !empty($status['isClosed']);
+            $this->lastScheduleSignatures[$sym] = (!empty($status['isClosed']) ? '1' : '0')
+                . '|' . (string)($status['reopensAtMs'] ?? '')
+                . '|' . (string)($status['reopensAtLabel'] ?? '');
         }
         $this->candleStore->writeLiveSnapshotCache(
             $this->priceEngine->getAllMarkets(),
@@ -712,9 +716,13 @@ class OptionsWsHandler
                 $nowSec,
                 $this->priceEngine->getFinnhubFeedState($sym)
             );
-            $prev = $this->lastScheduleStates[$sym] ?? null;
-            if ($prev !== $eval['isClosed']) {
-                $this->lastScheduleStates[$sym] = $eval['isClosed'];
+            $sig = (!empty($eval['isClosed']) ? '1' : '0')
+                . '|' . (string)($eval['reopensAtMs'] ?? '')
+                . '|' . (string)($eval['reopensAtLabel'] ?? '');
+            $prevSig = $this->lastScheduleSignatures[$sym] ?? null;
+            if ($prevSig !== $sig) {
+                $this->lastScheduleStates[$sym] = !empty($eval['isClosed']);
+                $this->lastScheduleSignatures[$sym] = $sig;
                 $updates[$sym] = [
                     'isClosed'               => $eval['isClosed'],
                     'isOpen'                 => $eval['isOpen'],

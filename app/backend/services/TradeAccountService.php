@@ -79,6 +79,38 @@ class TradeAccountService
         return $acc;
     }
 
+    public static function ensureDemoCfdsAccount(int $user_id): ?array {
+        $existing = self::findServiceAccount($user_id, 'demo', 'cfds');
+        if ($existing) {
+            $acc = $existing;
+        } else {
+            $default_balance = PlatformService::getSetting('demo_account_balance', 10000);
+            $acc = self::createAccount($user_id, 'demo', $default_balance, 'cfds');
+        }
+
+        if ($acc && !empty($acc['id_hash'])) {
+            $conn = Database::getConnection();
+            $uStmt = $conn->prepare("SELECT current_account FROM users WHERE id = ? LIMIT 1");
+            if ($uStmt) {
+                $uStmt->bind_param("i", $user_id);
+                $uStmt->execute();
+                $uRow = $uStmt->get_result()->fetch_assoc();
+                $uStmt->close();
+                if ($uRow && empty($uRow['current_account'])) {
+                    $upd = $conn->prepare("UPDATE users SET current_account = ? WHERE id = ?");
+                    if ($upd) {
+                        $hashStr = (string)$acc['id_hash'];
+                        $upd->bind_param("si", $hashStr, $user_id);
+                        $upd->execute();
+                        $upd->close();
+                    }
+                }
+            }
+        }
+
+        return $acc;
+    }
+
     public static function createAccount($user_id, $type, $balance = '0', $service = 'cfds') {
         try {
             $conn = Database::getConnection();
@@ -103,16 +135,10 @@ class TradeAccountService
             } while ($existsHash);
             $checkHashStmt->close();
 
-            $leverage = (int)PlatformService::getSetting('default_leverage', 1000);
-            if ($normalizedService === 'cfds' && $type === 'real') {
-                $limits = PlanService::getEffectiveCfdLimits($uid);
-                $leverage = min($leverage, (int)$limits['max_leverage']);
-            }
-            
             $date = gmdate('Y-m-d H:i:s');
 
-            $stmt = $conn->prepare("INSERT INTO accounts (user_id, id_hash, type, service, leverage, balance, date) VALUES (?, ?, ?, ?, ?, ?, ?)");
-            $stmt->bind_param("isssids", $uid, $hashStr, $type, $normalizedService, $leverage, $balance, $date);
+            $stmt = $conn->prepare("INSERT INTO accounts (user_id, id_hash, type, service, leverage, balance, date) VALUES (?, ?, ?, ?, NULL, ?, ?)");
+            $stmt->bind_param("isssds", $uid, $hashStr, $type, $normalizedService, $balance, $date);
             
             if ($stmt->execute()) {
                 $account_id = $conn->insert_id;
@@ -185,11 +211,20 @@ class TradeAccountService
 
     public static function updateAccountLeverage($user_id, $input)
     {
-        $account = self::getUserCurrentAccount($user_id);
-        $id_hash = $account['id_hash'];
+        $requestedHash = isset($input['id_hash']) ? trim((string)$input['id_hash']) : '';
+        $account = $requestedHash !== ''
+            ? self::getAccountById($user_id, $requestedHash)
+            : self::getUserCurrentAccount($user_id);
+        if (!$account) {
+            Response::error('Account not found', 404);
+        }
+        $id_hash = (string)$account['id_hash'];
 
         $conn = Database::getConnection();
         $leverage = intval($input['leverage']);
+        if ($leverage < 50 || $leverage > 2000) {
+            Response::error('Leverage must be between 1:50 and 1:2000.', 422);
+        }
 
         if (($account['type'] ?? '') === 'real' && ($account['service'] ?? 'cfds') === 'cfds') {
             $limits = PlanService::getEffectiveCfdLimits((int)$user_id);
@@ -202,7 +237,7 @@ class TradeAccountService
         }
 
         $stmt = $conn->prepare("UPDATE accounts SET leverage = ? WHERE id_hash = ?");
-        $stmt->bind_param("ii", $leverage, $id_hash); // Fixed: id_hash is integer
+        $stmt->bind_param("is", $leverage, $id_hash);
 
         if (!$stmt->execute()) {
             Response::error('Leverage update failed', 500);
@@ -325,9 +360,17 @@ class TradeAccountService
             }
 
             $updated_account = self::getAccountById($user_id, $account['id_hash']);
+            WebSocketNotificationQueue::queueCfdsBalanceUpdate(
+                (int)$user_id,
+                (string)$updated_account['id_hash'],
+                (string)($updated_account['type'] ?? 'demo'),
+                round((float)$updated_account['balance'], 2)
+            );
             $accounts = self::getUserAccounts($user_id);
             Response::success(array_merge($updated_account, [
+                'cfds_account'    => $updated_account,
                 'accounts'        => $accounts,
+                'balance'         => $updated_account['balance'],
                 'default_balance' => (float)$default_balance,
                 'already_default' => $alreadyDefault,
             ]));
@@ -379,14 +422,16 @@ class TradeAccountService
         }
     }
 
-    public static function getAllAccounts($filter) {
+    public static function getAllAccounts($filter = 'all') {
         try {
             $conn = Database::getConnection();
             
             // Consider accounts offline if no heartbeat in last 2 minutes
             $two_minutes_ago = gmdate('Y-m-d H:i:s', strtotime('-2 minutes'));
-            
-            $stmt = $conn->prepare("
+            $filterNorm = strtolower(trim((string)($filter ?? 'all')));
+            $filterByType = in_array($filterNorm, ['real', 'demo'], true);
+
+            $sql = "
                 SELECT 
                     a.*, 
                     u.email,
@@ -401,10 +446,16 @@ class TradeAccountService
                     END as current_online_status
                 FROM accounts a 
                 JOIN users u ON a.user_id = u.id 
-                WHERE a.type = ?
+                " . ($filterByType ? "WHERE a.type = ?" : "") . "
                 ORDER BY a.last_heartbeat DESC, a.date DESC
-            ");
-            $stmt->bind_param("ss", $two_minutes_ago, $filter);
+            ";
+
+            $stmt = $conn->prepare($sql);
+            if ($filterByType) {
+                $stmt->bind_param("ss", $two_minutes_ago, $filterNorm);
+            } else {
+                $stmt->bind_param("s", $two_minutes_ago);
+            }
             $stmt->execute();
             $result = $stmt->get_result();
 
@@ -627,6 +678,48 @@ class TradeAccountService
             'options_account'         => $acc,
             'current_options_account' => $hashStr,
             'accounts'                => self::getUserAccounts($user_id),
+        ];
+    }
+
+    public static function switchCfdsMode(int $user_id, string $targetType): array {
+        $type = strtolower(trim($targetType));
+        if (!in_array($type, ['demo', 'real'], true)) {
+            Response::error('Invalid CFDs account mode. Allowed: demo or real.', 422);
+        }
+
+        if ($type === 'demo') {
+            $acc = self::ensureDemoCfdsAccount($user_id);
+        } else {
+            $acc = self::findServiceAccount($user_id, 'real', 'cfds');
+            if (!$acc) {
+                $kycStatus = KycService::checkUserKycPermission('trade', $user_id);
+                if (!$kycStatus['has_access']) {
+                    Response::error($kycStatus['error_message'] ?? 'KYC verification required to open a real CFDs account.', 403);
+                }
+                $acc = self::createAccount($user_id, 'real', '0', 'cfds');
+            }
+        }
+
+        if (!$acc) {
+            Response::error('Unable to resolve CFDs account.', 500);
+        }
+        if (($acc['status'] ?? 'active') === 'suspended') {
+            Response::error('CFDs trading account is suspended.', 403);
+        }
+
+        $conn = Database::getConnection();
+        $hashStr = (string)$acc['id_hash'];
+        $upd = $conn->prepare("UPDATE users SET current_account = ? WHERE id = ?");
+        if ($upd) {
+            $upd->bind_param("si", $hashStr, $user_id);
+            $upd->execute();
+            $upd->close();
+        }
+
+        return [
+            'cfds_account'    => $acc,
+            'current_account' => $hashStr,
+            'accounts'        => self::getUserAccounts($user_id),
         ];
     }
 

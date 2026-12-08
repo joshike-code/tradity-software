@@ -203,6 +203,34 @@ switch($request) {
         require 'routes/optionsAutomation.php';
         break;
 
+    case $host.'api/cfds/markets':
+        require 'routes/cfdsMarkets.php';
+        break;
+
+    case $host.'api/cfds/history':
+        require 'routes/cfdsHistory.php';
+        break;
+
+    case $host.'api/cfds/positions':
+        require 'routes/cfdsPositions.php';
+        break;
+
+    case $host.'api/cfds/order':
+        require 'routes/cfdsOrder.php';
+        break;
+
+    case $host.'api/cfds/close':
+        require 'routes/cfdsClose.php';
+        break;
+
+    case $host.'api/cfds/modify':
+        require 'routes/cfdsModify.php';
+        break;
+
+    case $host.'api/cfds/cancel':
+        require 'routes/cfdsCancel.php';
+        break;
+
     case $host.'api/crypto-deposit-info':
         require 'routes/cryptoDepositInfo.php';
         break;
@@ -399,6 +427,22 @@ switch($request) {
 
     case $host.'api/admin/options/automations':
         require 'routes/admin/optionsAutomations.php';
+        break;
+
+    case $host.'api/admin/cfds/settings':
+        require 'routes/admin/cfdsSettings.php';
+        break;
+
+    case $host.'api/admin/cfds/markets':
+        require 'routes/admin/cfdsMarkets.php';
+        break;
+
+    case $host.'api/admin/cfds/positions':
+        require 'routes/admin/cfdsPositions.php';
+        break;
+
+    case $host.'api/admin/cfds/alters':
+        require 'routes/admin/cfdsAlters.php';
         break;
 
     case $host.'api/admin/account_trade_stats':

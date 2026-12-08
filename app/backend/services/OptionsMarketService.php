@@ -100,6 +100,15 @@ class OptionsMarketService
         $stmt->execute();
         $stmt->close();
 
+        // Keep platform.options_enabled flag synchronized for router/featureFlags
+        $flagStr = $optionsEnabled === 1 ? '1' : '0';
+        $pStmt = $conn->prepare("INSERT INTO platform (`key`, `value`) VALUES ('options_enabled', ?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)");
+        if ($pStmt) {
+            $pStmt->bind_param("s", $flagStr);
+            $pStmt->execute();
+            $pStmt->close();
+        }
+
         if (!empty($input['apply_defaults_to_all_markets'])) {
             $syncStmt = $conn->prepare(
                 "UPDATE options_markets SET
@@ -118,6 +127,23 @@ class OptionsMarketService
 
         WebSocketNotificationQueue::queueOptionsConfigReload();
         return self::getGlobalSettings();
+    }
+
+    public static function syncOptionsEnabledFlagFromPlatform(int $enabled): void
+    {
+        $conn = Database::ensureConnection();
+        try {
+            $stmt = $conn->prepare("UPDATE options_settings SET options_enabled = ? WHERE id = 1");
+            if ($stmt) {
+                $val = $enabled ? 1 : 0;
+                $stmt->bind_param("i", $val);
+                $stmt->execute();
+                $stmt->close();
+            }
+            WebSocketNotificationQueue::queueOptionsConfigReload();
+        } catch (\Throwable $e) {
+            // options_settings table may not exist yet
+        }
     }
 
     public static function getAllMarkets(bool $includeInactive = false): array

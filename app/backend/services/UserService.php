@@ -1385,50 +1385,72 @@ class UserService
         $conn = Database::getConnection();
         require_once __DIR__ . '/PlatformService.php';
         $cfdsEnabled = PlatformService::isCfdsEnabled(true);
+        $optionsEnabled = PlatformService::isOptionsEnabled(true);
 
         $openOptionsCount = 0;
-        $stmt = $conn->prepare("SELECT COUNT(*) AS cnt FROM options_contracts WHERE user_id = ? AND account_type IN ('real', 'plan') AND status = 'open'");
-        if ($stmt) {
-            $stmt->bind_param("i", $userId);
-            $stmt->execute();
-            $row = $stmt->get_result()->fetch_assoc();
-            $openOptionsCount = (int)($row['cnt'] ?? 0);
-            $stmt->close();
-        }
-
         $activeBotCount = 0;
-        $stmt = $conn->prepare("SELECT COUNT(*) AS cnt FROM options_automation_sessions WHERE user_id = ? AND status IN ('running', 'paused')");
-        if ($stmt) {
-            $stmt->bind_param("i", $userId);
-            $stmt->execute();
-            $row = $stmt->get_result()->fetch_assoc();
-            $activeBotCount = (int)($row['cnt'] ?? 0);
-            $stmt->close();
-        }
-
-        $openCfdCount = 0;
-        if ($cfdsEnabled) {
-            $stmt = $conn->prepare("SELECT COUNT(*) AS cnt FROM trades WHERE userid = ? AND trade_acc = 'real' AND close_date IS NULL");
+        if ($optionsEnabled) {
+            $stmt = $conn->prepare("SELECT COUNT(*) AS cnt FROM options_contracts WHERE user_id = ? AND account_type IN ('real', 'plan') AND status = 'open'");
             if ($stmt) {
                 $stmt->bind_param("i", $userId);
                 $stmt->execute();
                 $row = $stmt->get_result()->fetch_assoc();
-                $openCfdCount = (int)($row['cnt'] ?? 0);
+                $openOptionsCount = (int)($row['cnt'] ?? 0);
+                $stmt->close();
+            }
+
+            $stmt = $conn->prepare("SELECT COUNT(*) AS cnt FROM options_automation_sessions WHERE user_id = ? AND status IN ('running', 'paused')");
+            if ($stmt) {
+                $stmt->bind_param("i", $userId);
+                $stmt->execute();
+                $row = $stmt->get_result()->fetch_assoc();
+                $activeBotCount = (int)($row['cnt'] ?? 0);
                 $stmt->close();
             }
         }
 
+        $openCfdCount = 0;
+        if ($cfdsEnabled) {
+            try {
+                $stmt = $conn->prepare("SELECT COUNT(*) AS cnt FROM cfds_positions WHERE user_id = ? AND account_type = 'real' AND status IN ('open', 'pending')");
+                if ($stmt) {
+                    $stmt->bind_param("i", $userId);
+                    $stmt->execute();
+                    $row = $stmt->get_result()->fetch_assoc();
+                    $openCfdCount = (int)($row['cnt'] ?? 0);
+                    $stmt->close();
+                }
+            } catch (\Throwable $e) {
+                $stmt = $conn->prepare("SELECT COUNT(*) AS cnt FROM trades WHERE userid = ? AND trade_acc = 'real' AND close_date IS NULL");
+                if ($stmt) {
+                    $stmt->bind_param("i", $userId);
+                    $stmt->execute();
+                    $row = $stmt->get_result()->fetch_assoc();
+                    $openCfdCount = (int)($row['cnt'] ?? 0);
+                    $stmt->close();
+                }
+            }
+        }
+
         $tradingBalance = 0.0;
-        $accSql = $cfdsEnabled
-            ? "SELECT COALESCE(SUM(balance), 0) AS total FROM accounts WHERE user_id = ? AND type = 'real' AND balance > 0"
-            : "SELECT COALESCE(SUM(balance), 0) AS total FROM accounts WHERE user_id = ? AND type = 'real' AND service = 'options' AND balance > 0";
-        $stmt = $conn->prepare($accSql);
-        if ($stmt) {
-            $stmt->bind_param("i", $userId);
-            $stmt->execute();
-            $row = $stmt->get_result()->fetch_assoc();
-            $tradingBalance = (float)($row['total'] ?? 0);
-            $stmt->close();
+        if ($cfdsEnabled && $optionsEnabled) {
+            $accSql = "SELECT COALESCE(SUM(balance), 0) AS total FROM accounts WHERE user_id = ? AND type = 'real' AND balance > 0";
+        } elseif ($cfdsEnabled) {
+            $accSql = "SELECT COALESCE(SUM(balance), 0) AS total FROM accounts WHERE user_id = ? AND type = 'real' AND service = 'cfds' AND balance > 0";
+        } elseif ($optionsEnabled) {
+            $accSql = "SELECT COALESCE(SUM(balance), 0) AS total FROM accounts WHERE user_id = ? AND type = 'real' AND service = 'options' AND balance > 0";
+        } else {
+            $accSql = null;
+        }
+        if ($accSql !== null) {
+            $stmt = $conn->prepare($accSql);
+            if ($stmt) {
+                $stmt->bind_param("i", $userId);
+                $stmt->execute();
+                $row = $stmt->get_result()->fetch_assoc();
+                $tradingBalance = (float)($row['total'] ?? 0);
+                $stmt->close();
+            }
         }
 
         $planBalance = 0.0;
@@ -1464,7 +1486,7 @@ class UserService
         }
 
         $tasks = [
-            'options_positions'    => ($openOptionsCount === 0 && $activeBotCount === 0),
+            'options_positions'    => (!$optionsEnabled || ($openOptionsCount === 0 && $activeBotCount === 0)),
             'cfd_positions'        => (!$cfdsEnabled || $openCfdCount === 0),
             'transfer_funds'       => ($tradingBalance <= 0 && $planBalance <= 0 && $activePlanCount === 0),
             'pending_transactions' => ($pendingTxCount === 0),
@@ -1479,6 +1501,7 @@ class UserService
 
         return [
             'cfds_enabled'               => $cfdsEnabled,
+            'options_enabled'            => $optionsEnabled,
             'open_options_count'         => $openOptionsCount,
             'active_automation_count'    => $activeBotCount,
             'open_cfd_count'             => $openCfdCount,

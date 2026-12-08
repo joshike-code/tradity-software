@@ -174,6 +174,65 @@ class WebSocketNotificationQueue
         }
     }
 
+    public static function queueCfdsConfigReload()
+    {
+        try {
+            self::addToQueue([
+                'type'      => 'cfds_config_reload',
+                'timestamp' => time(),
+                'queued_at' => microtime(true),
+            ]);
+        } catch (\Throwable $e) {
+            error_log("WebSocketNotificationQueue::queueCfdsConfigReload - " . $e->getMessage());
+        }
+    }
+
+    public static function queueCfdsAlterReload()
+    {
+        try {
+            self::addToQueue([
+                'type'      => 'cfds_alter_reload',
+                'timestamp' => time(),
+                'queued_at' => microtime(true),
+            ]);
+        } catch (\Throwable $e) {
+            error_log("WebSocketNotificationQueue::queueCfdsAlterReload - " . $e->getMessage());
+        }
+    }
+
+    public static function queueCfdsBalanceUpdate(int $userId, string $accountHash, string $accountType, float $balance)
+    {
+        try {
+            self::addToQueue([
+                'type'        => 'cfds_balance_update',
+                'user_id'     => $userId,
+                'account'     => $accountHash,
+                'accountType' => $accountType,
+                'balance'     => round($balance, 2),
+                'timestamp'   => time(),
+                'queued_at'   => microtime(true),
+            ]);
+        } catch (\Throwable $e) {
+            error_log("WebSocketNotificationQueue::queueCfdsBalanceUpdate - " . $e->getMessage());
+        }
+    }
+
+    public static function queueCfdsPositionEvent(int $userId, string $eventType, array $payload)
+    {
+        try {
+            self::addToQueue([
+                'type'      => 'cfds_position_event',
+                'event'     => $eventType,
+                'user_id'   => $userId,
+                'payload'   => $payload,
+                'timestamp' => time(),
+                'queued_at' => microtime(true),
+            ]);
+        } catch (\Throwable $e) {
+            error_log("WebSocketNotificationQueue::queueCfdsPositionEvent - " . $e->getMessage());
+        }
+    }
+
     public static function queueInAppNotification(int $userId, array $notification, ?int $unreadCount = null)
     {
         try {

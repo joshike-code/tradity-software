@@ -58,6 +58,22 @@ class TradeAccountController {
         Response::success($res);
     }
 
+    public static function switchCfdsMode($user_id) {
+        $rawInput = json_decode(file_get_contents("php://input"), true) ?? [];
+        $input = SanitizationService::sanitize($rawInput);
+
+        $rules = [
+            'type' => 'required|string',
+        ];
+        $input_errors = Validator::validate($input, $rules);
+        if (!empty($input_errors)) {
+            Response::error(['validation_errors' => $input_errors], 422);
+        }
+
+        $res = TradeAccountService::switchCfdsMode((int)$user_id, (string)$input['type']);
+        Response::success($res);
+    }
+
     public static function updateAccountStatus($id) {
         $rawInput = json_decode(file_get_contents("php://input"), true);
         $input = SanitizationService::sanitize($rawInput);

@@ -1528,43 +1528,52 @@ class ChatService {
 
     public static function getFullUserContextForAndy(int $userId): array {
         require_once __DIR__ . '/PlatformService.php';
+        require_once __DIR__ . '/PlanService.php';
         $cfdsEnabled = PlatformService::isCfdsEnabled(true);
+        $optionsEnabled = PlatformService::isOptionsEnabled(true);
 
         $context = [
-            'user_id'                       => $userId,
-            'name'                          => 'Guest',
-            'email'                         => '',
-            'country'                       => '',
-            'wallet_balance'                => 0.0,
-            'first_deposit'                 => 'no',
-            'options_balance'               => 0.0,
-            'options_demo_balance'          => 0.0,
-            'basic_kyc_completed'           => false,
-            'financial_assessment_completed'=> false,
-            'kyc_status'                    => 'unknown',
-            'poi_status'                    => 'unverified',
-            'poi_reject_reason'             => null,
-            'poa_status'                    => 'unverified',
-            'poa_reject_reason'             => null,
-            'tax_info_required'             => false,
-            'tax_info_filled'               => false,
-            'kyc_gates'                     => [],
-            'active_plan'                   => null,
-            'active_plan_detail'            => null,
-            'expired_plan_detail'           => null,
-            'automation_status'             => 'none',
-            'automation_symbol'             => null,
-            'automation_contracts_count'    => 0,
-            'automation_realized_profit'    => 0.0,
-            'pending_deposits'              => 0,
-            'pending_withdrawals'           => 0,
-            'recent_payments'               => [],
-            'recent_options_trades'         => [],
-            'open_options_count'            => 0,
-            'plans'                         => [],
+            'user_id'                        => $userId,
+            'name'                           => 'Guest',
+            'email'                          => '',
+            'country'                        => '',
+            'wallet_balance'                 => 0.0,
+            'first_deposit'                  => 'no',
+            'basic_kyc_completed'            => false,
+            'financial_assessment_completed' => false,
+            'kyc_status'                     => 'unknown',
+            'poi_status'                     => 'unverified',
+            'poi_reject_reason'              => null,
+            'poa_status'                     => 'unverified',
+            'poa_reject_reason'              => null,
+            'tax_info_required'              => false,
+            'tax_info_filled'                => false,
+            'kyc_gates'                      => [],
+            'active_plan'                    => null,
+            'active_plan_detail'             => null,
+            'expired_plan_detail'            => null,
+            'pending_deposits'               => 0,
+            'pending_withdrawals'            => 0,
+            'recent_payments'                => [],
+            'plans'                          => [],
         ];
+        if ($optionsEnabled) {
+            $context['options_balance'] = 0.0;
+            $context['options_demo_balance'] = 0.0;
+            $context['automation_status'] = 'none';
+            $context['automation_symbol'] = null;
+            $context['automation_contracts_count'] = 0;
+            $context['automation_realized_profit'] = 0.0;
+            $context['recent_options_trades'] = [];
+            $context['open_options_count'] = 0;
+        }
         if ($cfdsEnabled) {
             $context['cfd_balance'] = 0.0;
+            $context['cfd_demo_balance'] = 0.0;
+            $context['cfd_real_leverage'] = null;
+            $context['cfd_limits'] = null;
+            $context['open_cfd_count'] = 0;
+            $context['pending_cfd_count'] = 0;
         }
         if ($userId <= 0) return $context;
 
@@ -1606,18 +1615,27 @@ class ChatService {
                 }
             }
 
-            $aStmt = @$conn->prepare("SELECT service, type, balance FROM accounts WHERE user_id = ?");
+            $aStmt = @$conn->prepare("SELECT service, type, balance, leverage FROM accounts WHERE user_id = ?");
             if ($aStmt) {
                 $aStmt->bind_param("i", $userId);
                 $aStmt->execute();
                 $aRes = $aStmt->get_result();
                 while ($aRow = $aRes->fetch_assoc()) {
-                    if ($aRow['service'] === 'options' && $aRow['type'] === 'real') {
+                    $svc = (string)($aRow['service'] ?? '');
+                    $typ = (string)($aRow['type'] ?? '');
+                    if ($optionsEnabled && $svc === 'options' && $typ === 'real') {
                         $context['options_balance'] += round((float)$aRow['balance'], 2);
-                    } elseif ($aRow['service'] === 'options' && $aRow['type'] === 'demo') {
+                    } elseif ($optionsEnabled && $svc === 'options' && $typ === 'demo') {
                         $context['options_demo_balance'] += round((float)$aRow['balance'], 2);
-                    } elseif ($cfdsEnabled && $aRow['type'] === 'real') {
-                        $context['cfd_balance'] = ($context['cfd_balance'] ?? 0.0) + round((float)$aRow['balance'], 2);
+                    } elseif ($cfdsEnabled && ($svc === 'cfds' || $svc === '')) {
+                        if ($typ === 'real') {
+                            $context['cfd_balance'] += round((float)$aRow['balance'], 2);
+                            if (isset($aRow['leverage']) && $aRow['leverage'] !== null && (int)$aRow['leverage'] > 0) {
+                                $context['cfd_real_leverage'] = (int)$aRow['leverage'];
+                            }
+                        } elseif ($typ === 'demo') {
+                            $context['cfd_demo_balance'] += round((float)$aRow['balance'], 2);
+                        }
                     }
                 }
             }
@@ -1653,15 +1671,42 @@ class ChatService {
                 }
             }
 
-            $auStmt = @$conn->prepare("SELECT status, symbol, contracts_count, realized_profit FROM options_automation_sessions WHERE user_id = ? ORDER BY id DESC LIMIT 1");
-            if ($auStmt) {
-                $auStmt->bind_param("i", $userId);
-                $auStmt->execute();
-                if ($auRow = $auStmt->get_result()->fetch_assoc()) {
-                    $context['automation_status'] = $auRow['status'];
-                    $context['automation_symbol'] = $auRow['symbol'];
-                    $context['automation_contracts_count'] = (int)($auRow['contracts_count'] ?? 0);
-                    $context['automation_realized_profit'] = round((float)($auRow['realized_profit'] ?? 0), 2);
+            if ($optionsEnabled) {
+                $auStmt = @$conn->prepare("SELECT status, symbol, contracts_count, realized_profit FROM options_automation_sessions WHERE user_id = ? ORDER BY id DESC LIMIT 1");
+                if ($auStmt) {
+                    $auStmt->bind_param("i", $userId);
+                    $auStmt->execute();
+                    if ($auRow = $auStmt->get_result()->fetch_assoc()) {
+                        $context['automation_status'] = $auRow['status'];
+                        $context['automation_symbol'] = $auRow['symbol'];
+                        $context['automation_contracts_count'] = (int)($auRow['contracts_count'] ?? 0);
+                        $context['automation_realized_profit'] = round((float)($auRow['realized_profit'] ?? 0), 2);
+                    }
+                }
+            }
+
+            if ($cfdsEnabled) {
+                try {
+                    $context['cfd_limits'] = PlanService::getEffectiveCfdLimits($userId);
+                } catch (\Throwable $e) {
+                    // ignore
+                }
+                try {
+                    $cpStmt = @$conn->prepare("SELECT status, COUNT(*) AS cnt FROM cfds_positions WHERE user_id = ? AND status IN ('open', 'pending') GROUP BY status");
+                    if ($cpStmt) {
+                        $cpStmt->bind_param("i", $userId);
+                        $cpStmt->execute();
+                        $cpRes = $cpStmt->get_result();
+                        while ($cpRow = $cpRes->fetch_assoc()) {
+                            if ($cpRow['status'] === 'open') {
+                                $context['open_cfd_count'] = (int)$cpRow['cnt'];
+                            } elseif ($cpRow['status'] === 'pending') {
+                                $context['pending_cfd_count'] = (int)$cpRow['cnt'];
+                            }
+                        }
+                    }
+                } catch (\Throwable $e) {
+                    // ignore
                 }
             }
 
@@ -1694,26 +1739,31 @@ class ChatService {
                 }
             }
 
-            $ocStmt = @$conn->prepare("SELECT symbol, direction, stake, status, pnl, created_at FROM options_contracts WHERE user_id = ? ORDER BY id DESC LIMIT 5");
-            if ($ocStmt) {
-                $ocStmt->bind_param("i", $userId);
-                $ocStmt->execute();
-                $ocRes = $ocStmt->get_result();
-                while ($ocRow = $ocRes->fetch_assoc()) {
-                    if ($ocRow['status'] === 'open') {
-                        $context['open_options_count']++;
+            if ($optionsEnabled) {
+                $ocStmt = @$conn->prepare("SELECT symbol, direction, stake, status, pnl, created_at FROM options_contracts WHERE user_id = ? ORDER BY id DESC LIMIT 5");
+                if ($ocStmt) {
+                    $ocStmt->bind_param("i", $userId);
+                    $ocStmt->execute();
+                    $ocRes = $ocStmt->get_result();
+                    while ($ocRow = $ocRes->fetch_assoc()) {
+                        if ($ocRow['status'] === 'open') {
+                            $context['open_options_count']++;
+                        }
+                        $context['recent_options_trades'][] = [
+                            'symbol'    => $ocRow['symbol'],
+                            'direction' => $ocRow['direction'],
+                            'stake'     => round((float)$ocRow['stake'], 2),
+                            'status'    => $ocRow['status'],
+                            'pnl'       => round((float)($ocRow['pnl'] ?? 0), 2),
+                        ];
                     }
-                    $context['recent_options_trades'][] = [
-                        'symbol'    => $ocRow['symbol'],
-                        'direction' => $ocRow['direction'],
-                        'stake'     => round((float)$ocRow['stake'], 2),
-                        'status'    => $ocRow['status'],
-                        'pnl'       => round((float)($ocRow['pnl'] ?? 0), 2),
-                    ];
                 }
             }
 
-            $catRes = @$conn->query("SELECT slug, name, min_amount, duration_days, daily_profit_min, daily_profit_max, ai_auto_trading FROM plans WHERE is_active = 1 ORDER BY sort_order ASC");
+            $planCols = $optionsEnabled
+                ? "slug, name, min_amount, duration_days, daily_profit_min, daily_profit_max, ai_auto_trading, max_leverage, min_spread"
+                : "slug, name, min_amount, duration_days, max_leverage, min_spread";
+            $catRes = @$conn->query("SELECT {$planCols} FROM plans WHERE is_active = 1 ORDER BY sort_order ASC");
             if ($catRes) {
                 while ($catRow = $catRes->fetch_assoc()) {
                     $context['plans'][] = $catRow;

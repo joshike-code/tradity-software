@@ -20,8 +20,8 @@ class OptionsMarketScheduleService
             'mode'         => 'daily_windows',
             'timezone'     => 'UTC',
             'days'         => [1, 2, 3, 4, 5],
-            'windows'      => [['00:00', '16:30']],
-            'availability' => 'Mon–Fri 00:00 – 16:30 (GMT)',
+            'windows'      => [['00:00', '22:00'], ['23:00', '24:00']],
+            'availability' => 'Mon–Fri 00:00–22:00, 23:00–23:59 (GMT)',
         ],
         'us_indices' => [
             'mode'         => 'daily_windows',

@@ -171,7 +171,14 @@ class TransferService
                 NotificationService::sendTransferNotification($user_id, $serviceLabel, 'Central Wallet', $amount, $ref, 'View Portfolio', 'portfolio');
             }
 
-            if ($service === 'options') {
+            if ($service === 'cfds') {
+                WebSocketNotificationQueue::queueCfdsBalanceUpdate(
+                    $user_id,
+                    $accountHash,
+                    (string)($account['type'] ?? 'real'),
+                    $newServiceBal
+                );
+            } elseif ($service === 'options') {
                 $stmtType = ($from === 'wallet') ? 'Deposit' : 'Withdrawal';
                 $stmtAmt = ($from === 'wallet') ? $amount : -$amount;
                 WebSocketNotificationQueue::queueOptionsBalanceUpdate(
