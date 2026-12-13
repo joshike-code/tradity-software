@@ -49,7 +49,7 @@ $keys = require __DIR__ . '/config/keys.php';
 $host = $keys['system']['host_link'];
 
 require_once __DIR__ . '/core/HookManager.php';
-if ($request !== $host.'api/admin/extensions') {
+if ($request !== $host.'api/admin/extensions' && $request !== $host.'api/extensions/manifest') {
     HookManager::loadEnabledBackendExtensions();
 }
 

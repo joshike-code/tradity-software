@@ -249,6 +249,10 @@ When working in an IDE, inspect these compiled/static CSS files to match colors,
 Only include `backend_php` if the feature needs server-side logic, persistence, webhooks, or custom API endpoints.
 
 ### Custom Endpoint Dispatch (`/api/ext/<slug>/<action>`)
+
+> **CRITICAL — Boot vs. Endpoint Execution:** `backend.php` is included on **every API request** during boot (when `$extContext` is **NOT** set) so `HookManager::addAction` / `addFilter` hooks can register, and is executed again when `/api/ext/<slug>/<action>` is requested (when `$extContext` **IS** set).
+> **NEVER** write `if (!isset($extContext)) { Response::error('Direct access not allowed', 403); }` or call `Response::*`, `exit`, or `die` outside `if (isset($extContext)) { ... }` — doing so terminates all platform API requests with 403/500 and triggers auto-disable.
+
 When a frontend calls `TradityExt.api('/api/ext/<slug>/<action>')`, the backend executes `backend.php` and provides `$extContext`:
 
 ```php
@@ -301,14 +305,14 @@ HookManager::addFilter('ai.chat.system_prompt', function (string $prompt, array 
 - Boot: `ext.init`
 - Auth: `user.login.after` (`user_id, email, role, method`), `user.register.after` (`user_id, email, country, referred_by`)
 - Wallet, Deposits, Transfers & Withdrawals: `wallet.credited`, `wallet.debited`, `deposit.created`, `deposit.status_updated`, `transfer.executed`, `payment.recorded`, `withdraw.created`, `withdraw.approved`, `withdraw.declined`
+- Plans & Options Automation: `plan.activated`, `plan.topped_up`, `plan.withdrawn`, `plan.expired`, `plan.updated`, `options.automation.started`, `options.automation.resumed`, `options.automation.paused`, `options.automation.stopped`, `options.automation.topup_recalculated`
 - Trading: `cfds.order.placed`, `cfds.position.closed`, `options.contract.bought`, `options.contract.settled`
-- Support Chat: `chat.message.after_saved` (`$payload`), `chat.escalation.created` (`$payload, $transcript`)
+- Mail & Support Chat: `mail.after_send`, `mail.send_failed`, `chat.message.after_saved` (`$payload`), `chat.escalation.created` (`$payload, $transcript`)
 
 **Available Filters (`HookManager::addFilter`):**
-- `ai.chat.system_prompt` (`string $systemPrompt, array $options`)
-- `chat.message.before_send` (`array ['message', 'metadata', 'sender', 'user_id', 'persona_id', 'session_id']`)
-- `chat.andy.context` (`array $userCtx, int $userId, int $sessionId, string $currentPage`)
-- `chat.andy.reply` (`array $ai, int $userId, int $sessionId, string $message, array $userCtx`)
+- Plans & Automation: `plan.cfd_limits`, `options.automation.plan_max_stake`
+- Mail: `mail.before_send` (`to, subject, body, use_template, cancel`), `mail.template_replacements` (`array $replacements, array $meta`)
+- AI & Support Chat: `ai.chat.system_prompt` (`string $systemPrompt, array $options`), `chat.message.before_send` (`array ['message', 'metadata', 'sender', 'user_id', 'persona_id', 'session_id']`), `chat.andy.context` (`array $userCtx, int $userId, int $sessionId, string $currentPage`), `chat.andy.reply` (`array $ai, int $userId, int $sessionId, string $message, array $userCtx`)
 
 ### Isolated Persistence (`ExtStorage`)
 ```php

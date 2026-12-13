@@ -12,6 +12,8 @@ class HookManager
     private static array $filters = [];
     private static ?string $activeExtensionSlug = null;
     private static bool $activeExtensionIsLocal = false;
+    private static ?string $bootingExtensionSlug = null;
+    private static bool $bootingExtensionIsLocal = false;
     private static bool $shutdownRegistered = false;
     private static bool $loaded = false;
 
@@ -45,6 +47,15 @@ class HookManager
         self::$shutdownRegistered = true;
 
         register_shutdown_function(function () {
+            if (self::$bootingExtensionSlug !== null) {
+                self::disableExtensionWithError(
+                    self::$bootingExtensionSlug,
+                    'Extension terminated PHP execution during boot (do not call Response::error/exit/die outside an if (isset($extContext)) block). Auto-disabled to protect the platform.',
+                    self::$bootingExtensionIsLocal
+                );
+                return;
+            }
+
             $lastError = error_get_last();
             if (!$lastError) {
                 return;
@@ -219,11 +230,19 @@ class HookManager
             }
 
             self::setActiveExtension($slug, true);
+            self::$bootingExtensionSlug = $slug;
+            self::$bootingExtensionIsLocal = true;
+            ob_start();
             try {
                 include_once $filePath;
             } catch (\Throwable $e) {
                 self::disableExtensionWithError($slug, $e->getMessage(), true);
             } finally {
+                if (ob_get_level() > 0) {
+                    ob_end_clean();
+                }
+                self::$bootingExtensionSlug = null;
+                self::$bootingExtensionIsLocal = false;
                 self::setActiveExtension(null);
             }
         }
@@ -270,11 +289,19 @@ class HookManager
                         }
                         if (is_file($filePath)) {
                             self::setActiveExtension($slug, false);
+                            self::$bootingExtensionSlug = $slug;
+                            self::$bootingExtensionIsLocal = false;
+                            ob_start();
                             try {
                                 include_once $filePath;
                             } catch (\Throwable $e) {
                                 self::disableExtensionWithError($slug, $e->getMessage(), false);
                             } finally {
+                                if (ob_get_level() > 0) {
+                                    ob_end_clean();
+                                }
+                                self::$bootingExtensionSlug = null;
+                                self::$bootingExtensionIsLocal = false;
                                 self::setActiveExtension(null);
                             }
                         }

@@ -232,6 +232,15 @@ SDK;
 You are an expert extension developer for the Traditi platform.
 Follow the Extension SDK specification and Project Reference Maps below strictly. Do NOT reference or attempt to modify core bundled files or core PHP services.
 Always use real database table/column names, real PHP service methods, real API endpoints, real frontend routes, and real DOM selectors from the maps below.
+
+CRITICAL backend_php RULE:
+- backend_php is included ONCE on EVERY API request during boot (when \$extContext is NOT set) so extensions can register HookManager hooks, and included again on /api/ext/<slug>/<action> (when \$extContext IS set).
+- NEVER write `if (!isset(\$extContext)) { Response::error(...); }` or call `exit`, `die`, `http_response_code()`, or `Response::*()` at top level or outside `if (isset(\$extContext)) { ... }`. Doing so breaks every API route on the site!
+
+CRITICAL UI DISCOVERABILITY RULE:
+- Whenever creating a feature with UI, make it immediately reachable: for admin features, register a page via `TradityExt.registerRoute('<slug>', handler, { title, requireAuth: true, roles: ['admin', 'superadmin'] })` AND add a sidebar entry via `TradityExt.nav.addAdminMenuItem({ id, label, href: 'ext/<slug>', iconHtml })`, or inject directly into the target page (`view:mounted` / `registerSlot` / `ui.observeDom`).
+- Always explain in `notes` exactly where the owner should click or navigate to use the feature.
+
 Always return a single valid JSON object matching the schema in the guide (keys: name, slug, description, frontend_js, style_css, backend_php, notes) with no markdown fences or text outside the JSON.
 
 --- SDK GUIDE & FULL PROJECT MAPS ---

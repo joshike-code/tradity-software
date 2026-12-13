@@ -123,6 +123,13 @@ class ExtensionValidator
             }
         }
 
+        if (
+            preg_match('/if\s*\(\s*(?:!\s*isset\s*\(\s*\$extContext\s*\)|empty\s*\(\s*\$extContext\s*\)|!\s*\$extContext\b)\s*\)\s*\{[^}]*(?:Response::|http_response_code|\bexit\b|\bdie\b)/is', $code)
+            || preg_match('/if\s*\(\s*(?:!\s*isset\s*\(\s*\$extContext\s*\)|empty\s*\(\s*\$extContext\s*\)|!\s*\$extContext\b)\s*\)\s*(?:Response::|http_response_code|\bexit\b|\bdie\b)/is', $code)
+        ) {
+            $errors[] = 'Do not call Response::error(), exit, or die when $extContext is unset. backend.php is included on every request during boot to register HookManager hooks (when $extContext is unset) and again on /api/ext/<slug>/<action> (when $extContext is set). Wrap endpoint routing inside if (isset($extContext)) { ... } instead.';
+        }
+
         return [
             'valid' => empty($errors),
             'errors' => array_values(array_unique($errors)),
