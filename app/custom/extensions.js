@@ -135,6 +135,13 @@
   }
 
   async function loadExtensions(forceReload) {
+    if (window.TradityExtLoader && window.TradityExtLoader.__builtin) {
+      if (forceReload && typeof window.TradityExtLoader.reload === 'function') {
+        return window.TradityExtLoader.reload();
+      }
+      return { safe_mode: isSafeMode(), count: 0 };
+    }
+
     if (isSafeMode()) {
       console.info('[TradityExt] Safe mode active; skipping dynamic extensions.');
       if (document.body) {

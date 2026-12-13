@@ -241,6 +241,7 @@ When working in an IDE, inspect these compiled/static CSS files to match colors,
 </div>
 ```
 - **Common Admin Route Slugs:** `admin-home`, `lists`, `users`, `user-details`, `accounts`, `trades`, `cfds-markets`, `cfds-positions`, `options-markets`, `pending-deposits`, `pending-withdrawals`, `payments`, `settings`, `platform-settings`, `crm-dashboard`, `add-feature`.
+- **Important Admin CSS Note:** Never use Bootstrap's `.alert` class for inline banners inside Admin pages (`admin-more-styles.css` reserves `.alert` for hidden floating toast animations with `opacity: 0`). Use custom scoped notice classes instead.
 
 ---
 
