@@ -91,6 +91,16 @@ class WalletService
                 $conn->commit();
             }
 
+            if (class_exists('HookManager')) {
+                HookManager::doAction('wallet.credited', [
+                    'user_id'     => $user_id,
+                    'amount'      => $amount,
+                    'ref'         => $ref,
+                    'trx'         => $trx,
+                    'new_balance' => $newBalance,
+                ]);
+            }
+
             return $newBalance;
         } catch (\Throwable $e) {
             if ($startedTx) {
@@ -169,6 +179,16 @@ class WalletService
 
             if ($startedTx) {
                 $conn->commit();
+            }
+
+            if (class_exists('HookManager')) {
+                HookManager::doAction('wallet.debited', [
+                    'user_id'     => $user_id,
+                    'amount'      => $amount,
+                    'ref'         => $ref,
+                    'trx'         => $trx,
+                    'new_balance' => $newBalance,
+                ]);
             }
 
             return $newBalance;

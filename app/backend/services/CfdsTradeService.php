@@ -187,7 +187,8 @@ class CfdsTradeService
             return ['ok' => false, 'code' => 404, 'message' => 'Selected market is unavailable.'];
         }
 
-        $closedErr = self::checkMarketOpenForSymbol((string)$market['symbol'], $settings);
+        $symKey = (string)$market['symbol'];
+        $closedErr = self::checkMarketOpenForSymbol($symKey, $settings);
         if ($closedErr !== null) {
             return $closedErr;
         }
@@ -428,26 +429,29 @@ class CfdsTradeService
         $row = self::getRawPositionById($conn, $positionId);
         $formatted = self::formatPositionForClient($row, (float)$mid);
 
-        if ($isPending) {
-            return [
+        $orderPayload = $isPending
+            ? [
                 'ok'          => true,
                 'isPending'   => true,
                 'order'       => $formatted,
                 'account'     => $accountHash,
                 'accountType' => $accountType,
                 'balance'     => $newBalance,
+            ]
+            : [
+                'ok'          => true,
+                'isPending'   => false,
+                'contract'    => $formatted,
+                'position'    => $formatted,
+                'account'     => $accountHash,
+                'accountType' => $accountType,
+                'balance'     => $newBalance,
             ];
-        }
 
-        return [
-            'ok'          => true,
-            'isPending'   => false,
-            'contract'    => $formatted,
-            'position'    => $formatted,
-            'account'     => $accountHash,
-            'accountType' => $accountType,
-            'balance'     => $newBalance,
-        ];
+        if (class_exists('HookManager')) {
+            HookManager::doAction('cfds.order.placed', $orderPayload);
+        }
+        return $orderPayload;
     }
 
     public static function activatePendingOrder(string $positionId, float $fillPrice, ?int $nowMs = null): array
@@ -569,7 +573,7 @@ class CfdsTradeService
         $settledRow = self::getRawPositionById($conn, $positionId);
         $formatted = self::formatPositionForClient($settledRow, $finalExit);
 
-        return [
+        $closePayload = [
             'ok'          => true,
             'position'    => $formatted,
             'contract'    => $formatted,
@@ -580,6 +584,10 @@ class CfdsTradeService
             'profit'      => $pnl,
             'closeReason' => $closeReason,
         ];
+        if (class_exists('HookManager')) {
+            HookManager::doAction('cfds.position.closed', $closePayload);
+        }
+        return $closePayload;
     }
 
     public static function partialClosePosition(

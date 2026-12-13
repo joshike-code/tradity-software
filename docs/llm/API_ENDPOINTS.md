@@ -1,0 +1,118 @@
+# Traditi REST API Endpoints Reference
+
+Base prefix in production: `/app/backend/` (e.g. `TradityExt.api('/api/...')` automatically prepends `apiHost`).
+Dynamic extension endpoints: `/api/ext/<slug>/<action>` (dispatched to extension `backend.php`).
+
+- `/api/login` — `[POST]` (Public / Custom) | actions: `email`, `otp`, `password`, `demo`, `passkey_options`, `passkey_verify`
+- `/api/platform` — `[GET]` (Roles: 'user','admin','superadmin')
+- `/api/public/payment_methods` — `[GET]` (Public / Custom)
+- `/api/public/plans` — `[GET]` (Public / Custom)
+- `/api/public/office_locations` — `[GET]` (Public / Custom)
+- `/api/register` — `[GET, POST]` (Public / Custom) | actions: `visitor-country`, `pre-register`, `verify`, `post-register`
+- `/api/social_auth` — `[GET, POST]` (Public / Custom)
+- `/api/user` — `[GET, PUT, POST]` (Roles: 'user','admin','superadmin') | actions: `close-account-status`, `close-account-otp`, `close-account-verify-otp`, `close-account`
+- `/api/profile` — `[GET, PUT, POST]` (Roles: 'user')
+- `/api/credentials` — `[GET, POST]` (Roles: 'user') | actions: `verify`, `request`, `update`
+- `/api/change_credential` — `[GET, POST]` (Public / Custom) | actions: `verify`, `update`
+- `/api/password` — `[PUT]` (Roles: 'user','admin','superadmin')
+- `/api/passkeys` — `[GET, POST, DELETE]` (Roles: 'user', 'admin', 'superadmin') | actions: `send_otp`, `verify_otp`, `register_options`, `register_verify`
+- `/api/online_activity` — `[POST]` (Roles: 'user') | actions: `update`, `heartbeat`, `offline`
+- `/api/forgot_password` — `[POST, PUT]` (Public / Custom) | actions: `check`, `confirm`, `update`
+- `/api/trade_accounts` — `[GET, POST]` (Roles: 'user') | actions: `switch`, `switch_options`, `switch_cfds`, `reset`, `settings`
+- `/api/trades` — `[GET, POST]` (Roles: 'user') | actions: `open`, `close`, `edit`, `date_filter`
+- `/api/pending_trades` — `[GET, POST, PUT]` (Roles: 'user')
+- `/api/bot_trades` — `[GET, POST]` (Roles: 'user') | actions: `start_pause`, `end`, `update`
+- `/api/transactions` — `[GET, POST]` (Roles: 'user','admin','superadmin') | actions: `date_filter`
+- `/api/activity` — `[GET, POST]` (Roles: 'user','admin','superadmin')
+- `/api/notifications` — `[GET, POST]` (Roles: 'user') | actions: `list`, `count`, `mark_one_read`, `mark_one_unread`, `mark_all_read`, `archive`, `unarchive`, `archive_all`, `archive_read`, `snooze`, `unsnooze`
+- `/api/pairs` — `[GET]` (Roles: 'user','admin','superadmin')
+- `/api/chart_data` — `[GET, POST]` (Roles: 'user')
+- `/api/usd-exchange` — `[GET]` (Roles: 'user','admin','superadmin')
+- `/api/payment_wallets` — `[GET]` (Roles: 'user')
+- `/api/bank_accounts` — `[GET]` (Roles: 'user')
+- `/api/withdraw` — `[POST]` (Roles: 'user')
+- `/api/transfer` — `[POST]` (Roles: 'user')
+- `/api/plans` — `[GET]` (Roles: 'user', 'admin', 'superadmin')
+- `/api/options/statement` — `[GET]` (Roles: 'user')
+- `/api/options/markets` — `[GET]` (Roles: 'user', 'admin', 'superadmin')
+- `/api/options/history` — `[GET]` (Roles: 'user', 'admin', 'superadmin')
+- `/api/options/positions` — `[GET]` (Roles: 'user')
+- `/api/options/buy` — `[POST]` (Roles: 'user')
+- `/api/options/sell` — `[POST]` (Roles: 'user')
+- `/api/options/automation/stop` — `[GET/POST]` (Roles: 'user')
+- `/api/cfds/markets` — `[GET]` (Roles: 'user', 'admin', 'superadmin')
+- `/api/cfds/history` — `[GET]` (Roles: 'user', 'admin', 'superadmin')
+- `/api/cfds/positions` — `[GET]` (Roles: 'user')
+- `/api/cfds/order` — `[POST]` (Roles: 'user')
+- `/api/cfds/close` — `[POST]` (Roles: 'user')
+- `/api/cfds/modify` — `[PUT, POST]` (Roles: 'user')
+- `/api/cfds/cancel` — `[POST]` (Roles: 'user')
+- `/api/crypto-deposit-info` — `[GET/POST]` (Roles: 'user')
+- `/api/payment` — `[GET, POST]` (Roles: 'user') | actions: `confirm`
+- `/api/upi-checkout` — `[GET/POST]` (Public / Custom)
+- `/api/payment-verify` — `[POST]` (Roles: 'user')
+- `/api/flutterwavewebhook` — `[POST]` (Public / Custom)
+- `/api/webhook/paystack` — `[POST]` (Public / Custom)
+- `/api/opaywebhook` — `[POST]` (Public / Custom)
+- `/api/safehavenwebhook` — `[POST]` (Public / Custom)
+- `/api/paypalwebhook` — `[POST]` (Public / Custom)
+- `/api/webhook/paymento` — `[POST]` (Public / Custom)
+- `/api/webhook/stripe` — `[POST]` (Public / Custom)
+- `/api/webhook/razorpay` — `[POST]` (Public / Custom)
+- `/api/webhook/skrill` — `[POST]` (Public / Custom)
+- `/api/webhook/airtm` — `[POST]` (Public / Custom)
+- `/api/webhook/neteller` — `[POST]` (Public / Custom)
+- `/api/webhook/jeton` — `[POST]` (Public / Custom)
+- `/api/websocket` — `[GET]` (Roles: 'user','admin','superadmin')
+- `/api/manage_server_for_demo` — `[GET, POST]` (Public / Custom) | actions: `start`, `stop`, `restart`
+- `/api/admin/manage_server` — `[GET, POST]` (Permission: `manage_server`) | actions: `start`, `stop`, `restart`
+- `/api/admin/login_as_user` — `[POST]` (Permission: `manage_users`)
+- `/api/admin/user` — `[GET, PUT, POST, DELETE]` (Permission: `view_users`) | actions: `profile`, `status`, `verification-status`, `request-tax-info`, `mail`, `create`, `create-csv`, `csv`
+- `/api/admin/trade_accounts` — `[GET, POST, PUT, DELETE]` (Permission: `view_accounts`)
+- `/api/admin/profile` — `[GET, PUT]` (Permission: `view_users`)
+- `/api/admin/balance` — `[PUT]` (Permission: `manage_accounts`)
+- `/api/admin/pairs` — `[GET, PUT]` (Permission: `manage_pairs`)
+- `/api/admin/trades` — `[GET, POST, DELETE]` (Permission: `view_trades`) | actions: `close`
+- `/api/admin/bot_trades` — `[GET, DELETE]` (Permission: `view_bot_trades`)
+- `/api/admin/trade_alter` — `[GET, POST, DELETE]` (Permission: `view_alters`)
+- `/api/admin/payments` — `[GET, PUT, DELETE]` (Permission: `view_payments`) | actions: `crypto`, `bank`, `upi`, `edit-record`
+- `/api/admin/withdraw` — `[GET, PUT]` (Permission: `manage_withdrawals`) | actions: `approve`, `decline`
+- `/api/admin/deposit` — `[GET]` (Permission: `manage_deposits`)
+- `/api/admin/online_activity` — `[GET]` (Permission: `manage_users`) | actions: `user`, `account`
+- `/api/admin/payment_wallets` — `[GET, PUT, DELETE, POST]` (Permission: `manage_payment_wallets`)
+- `/api/admin/usd_payments` — `[GET, PUT]` (Permission: `manage_payment_wallets`)
+- `/api/admin/bank_accounts` — `[GET, PUT, DELETE, POST]` (Roles: 'admin', 'superadmin')
+- `/api/admin/office_locations` — `[GET, PUT, DELETE, POST]` (Permission: `manage_platform_settings`)
+- `/api/admin/platform` — `[GET, PUT]` (Permission: `manage_platform_settings`)
+- `/api/admin/kyc_config` — `[GET, PUT]` (Permission: `manage_platform_settings`)
+- `/api/admin/mail-manager` — `[GET, PUT]` (Permission: `manage_platform_settings`)
+- `/api/admin/api-keys` — `[GET, PUT]` (Permission: `manage_keys`)
+- `/api/admin/paymento` — `[GET, POST]` (Permission: `manage_platform_settings`) | actions: `info`, `test`, `sync-webhook`
+- `/api/admin/plans` — `[GET, PUT]` (Permission: `manage_platform_settings`)
+- `/api/admin/options/settings` — `[GET, PUT]` (Permission: `manage_platform_settings`)
+- `/api/admin/options/markets` — `[GET, POST, PUT, DELETE]` (Roles: 'admin', 'superadmin')
+- `/api/admin/options/contracts` — `[GET, POST]` (Permission: `view_trades`)
+- `/api/admin/options/statement` — `[GET]` (Permission: `view_trades`)
+- `/api/admin/options/automations` — `[GET, POST]` (Permission: `view_bot_trades`)
+- `/api/admin/cfds/settings` — `[GET, PUT]` (Permission: `manage_platform_settings`)
+- `/api/admin/cfds/markets` — `[GET, POST, PUT, DELETE]` (Roles: 'admin', 'superadmin')
+- `/api/admin/cfds/positions` — `[GET, POST]` (Permission: `view_trades`)
+- `/api/admin/cfds/alters` — `[GET, POST, PUT]` (Permission: `view_trades`)
+- `/api/admin/account_trade_stats` — `[GET]` (Permission: `manage_accounts`)
+- `/api/admin/users/settings` — `[GET/POST]` (Public / Custom)
+- `/api/ai` — `[POST]` (Roles: 'user', 'admin', 'superadmin') | actions: `enrich_suggestion`, `market_sentiment`
+- `/api/crm` — `[GET, POST]` (Roles: 'user') | actions: `activate`, `dismiss`
+- `/api/admin/crm` — `[GET, POST]` (Permission: `manage_crm`) | actions: `create`, `cancel`, `enrich`, `update_settings`
+- `/api/admin/activity` — `[GET]` (Permission: `manage_crm`)
+- `/api/admin/user_stats` — `[GET]` (Permission: `view_users`)
+- `/api/admin/trade_stats` — `[GET]` (Permission: `view_trade_stats`)
+- `/api/admin/admin` — `[GET, PUT, DELETE, POST]` (Permission: `manage_admins`)
+- `/api/admin/permission` — `[GET]` (Permission: `manage_admins`)
+- `/api/admin/chat/personas` — `[GET, POST, PUT, DELETE]` (Permission: `manage_crm`)
+- `/api/chat/history` — `[GET, POST]` (Roles: 'user', 'admin', 'superadmin') | actions: `copilot`, `conversations`, `escalations`, `notes`, `feedback`, `unread`, `active_session`, `send`, `mark_read`, `user_close`, `admin_join`, `admin_end`, `resolve_escalation`, `add_note`, `delete_note`, `link_guest`
+- `/api/chat/guest` — `[GET/POST]` (Public / Custom)
+- `/api/chat/personas` — `[GET]` (Roles: 'user', 'admin', 'superadmin')
+- `/api/contact_us` — `[POST]` (Public / Custom)
+- `/api/log-client-error` — `[POST]` (Public / Custom)
+- `/api/admin/extensions` — `[GET, POST, DELETE]` (Roles: 'superadmin') | actions: `list`, `get`, `generate`, `save`, `toggle`, `rollback`
+- `/api/extensions/manifest` — `[GET/POST]` (Public / Custom)

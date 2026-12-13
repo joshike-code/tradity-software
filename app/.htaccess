@@ -7,7 +7,7 @@ RewriteCond %{REQUEST_URI} !^/app/backend/ [NC]
 # Rewrite all requests to index.html, except for static files and index.html itself
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteCond %{REQUEST_FILENAME} !-d
-RewriteCond %{REQUEST_URI} !\.(css|js|png|jpg|jpeg|gif|ico|svg|woff|woff2|mp3|json)$ [NC]
+RewriteCond %{REQUEST_URI} !\.(css|js|png|jpg|jpeg|gif|ico|svg|woff|woff2|mp3|mp4|json|webp|webm)$ [NC]
 RewriteRule ^(.*)$ /app/index.html [L]
 
 # Handle requests to existing directories and PHP files

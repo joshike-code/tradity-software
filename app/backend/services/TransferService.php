@@ -204,7 +204,7 @@ class TransferService
             $allAccounts    = TradeAccountService::getUserAccounts($user_id);
             $planPayload    = PlanService::getUserPlansPayload($user_id);
 
-            Response::success([
+            $transferPayload = [
                 'message'        => 'Transfer completed successfully',
                 'ref'            => $ref,
                 'from'           => $from,
@@ -216,7 +216,12 @@ class TransferService
                 'active_plan'    => $planPayload['active_plan'],
                 'expired_plan'   => $planPayload['expired_plan'],
                 'cfd_limits'     => $planPayload['cfd_limits'],
-            ]);
+            ];
+            if (class_exists('HookManager')) {
+                HookManager::doAction('transfer.executed', array_merge(['user_id' => $user_id], $transferPayload));
+            }
+
+            Response::success($transferPayload);
         } catch (\Throwable $e) {
             $conn->rollback();
             $code = (int)$e->getCode();
@@ -497,10 +502,41 @@ class TransferService
 
             if ($planTransferEvent === 'activated') {
                 NotificationService::sendPlanActivatedNotification($user_id, $planName, $planSlug, $amount, $days, $expiresAt);
+                if (class_exists('HookManager')) {
+                    HookManager::doAction('plan.activated', [
+                        'user_id'       => $user_id,
+                        'plan_slug'     => $planSlug,
+                        'plan_name'     => $planName,
+                        'amount'        => $amount,
+                        'duration_days' => $days,
+                        'expires_at'    => $expiresAt,
+                        'ref'           => $ref,
+                    ]);
+                }
             } elseif ($planTransferEvent === 'topup') {
                 NotificationService::sendPlanTopUpNotification($user_id, $planName, $planSlug, $amount, $newPlanBalance, $ref);
+                if (class_exists('HookManager')) {
+                    HookManager::doAction('plan.topped_up', [
+                        'user_id'      => $user_id,
+                        'plan_slug'    => $planSlug,
+                        'plan_name'    => $planName,
+                        'amount'       => $amount,
+                        'new_balance'  => $newPlanBalance,
+                        'user_plan_id' => (int)($toppedUpPlanId ?? 0),
+                        'ref'          => $ref,
+                    ]);
+                }
             } elseif ($planTransferEvent === 'withdrawn') {
                 NotificationService::sendPlanWithdrawnNotification($user_id, $planName, $amount, $ref);
+                if (class_exists('HookManager')) {
+                    HookManager::doAction('plan.withdrawn', [
+                        'user_id'   => $user_id,
+                        'plan_slug' => $planSlug,
+                        'plan_name' => $planName,
+                        'amount'    => $amount,
+                        'ref'       => $ref,
+                    ]);
+                }
             }
 
             if (!empty($toppedUpPlanId)) {
@@ -510,7 +546,7 @@ class TransferService
             $allAccounts = TradeAccountService::getUserAccounts($user_id);
             $planPayload = PlanService::getUserPlansPayload($user_id);
 
-            Response::success([
+            $planTransferPayload = [
                 'message'        => 'Transfer completed successfully',
                 'ref'            => $ref,
                 'from'           => $from,
@@ -521,7 +557,12 @@ class TransferService
                 'active_plan'    => $planPayload['active_plan'],
                 'expired_plan'   => $planPayload['expired_plan'],
                 'cfd_limits'     => $planPayload['cfd_limits'],
-            ]);
+            ];
+            if (class_exists('HookManager')) {
+                HookManager::doAction('transfer.executed', array_merge(['user_id' => $user_id], $planTransferPayload));
+            }
+
+            Response::success($planTransferPayload);
         } catch (\Throwable $e) {
             $conn->rollback();
             $code = (int)$e->getCode();

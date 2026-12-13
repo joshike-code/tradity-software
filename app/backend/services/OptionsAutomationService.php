@@ -116,7 +116,14 @@ class OptionsAutomationService
     public static function getPlanMaxStake(?string $slug): float
     {
         $key = strtolower(trim((string)$slug));
-        return self::PLAN_MAX_STAKE[$key] ?? 100.00;
+        $maxStake = self::PLAN_MAX_STAKE[$key] ?? 100.00;
+        if (class_exists('HookManager')) {
+            $filtered = HookManager::applyFilters('options.automation.plan_max_stake', $maxStake, ['plan_slug' => $key]);
+            if (is_numeric($filtered) && (float)$filtered > 0) {
+                $maxStake = (float)$filtered;
+            }
+        }
+        return $maxStake;
     }
 
     public static function getRiskThresholdLabel(?string $slug): string
@@ -530,9 +537,37 @@ class OptionsAutomationService
         if ($isResume) {
             if ($prevStatus !== 'running') {
                 NotificationService::sendAutomationResumedNotification($userId, $planName, $marketName);
+                if (class_exists('HookManager')) {
+                    HookManager::doAction('options.automation.resumed', [
+                        'user_id'          => $userId,
+                        'user_plan_id'     => $userPlanId,
+                        'plan_slug'        => $planSlug,
+                        'plan_name'        => $planName,
+                        'symbol'           => $symbol,
+                        'market_name'      => $marketName,
+                        'max_stake'        => $maxStake,
+                        'target_daily_pct' => $targetPct,
+                        'daily_target'     => $dailyTarget,
+                        'is_resume'        => true,
+                    ]);
+                }
             }
         } elseif ($prevStatus !== 'running') {
             NotificationService::sendAutomationStartedNotification($userId, $planName, $marketName, $maxStake);
+            if (class_exists('HookManager')) {
+                HookManager::doAction('options.automation.started', [
+                    'user_id'          => $userId,
+                    'user_plan_id'     => $userPlanId,
+                    'plan_slug'        => $planSlug,
+                    'plan_name'        => $planName,
+                    'symbol'           => $symbol,
+                    'market_name'      => $marketName,
+                    'max_stake'        => $maxStake,
+                    'target_daily_pct' => $targetPct,
+                    'daily_target'     => $dailyTarget,
+                    'is_resume'        => false,
+                ]);
+            }
         }
 
         return self::getStatusPayload($userId);
@@ -561,6 +596,16 @@ class OptionsAutomationService
             $planName = self::formatPlanName((string)$plan['plan_slug'], $plan['name'] ?? null);
             $mktInfo = self::getMarketMinStakeAndPayout((string)$existing['symbol']);
             NotificationService::sendAutomationPausedNotification($userId, $planName, $mktInfo['marketName']);
+            if (class_exists('HookManager')) {
+                HookManager::doAction('options.automation.paused', [
+                    'user_id'      => $userId,
+                    'user_plan_id' => (int)$plan['id'],
+                    'plan_slug'    => (string)$plan['plan_slug'],
+                    'plan_name'    => $planName,
+                    'symbol'       => (string)$existing['symbol'],
+                    'market_name'  => $mktInfo['marketName'],
+                ]);
+            }
         }
 
         return self::getStatusPayload($userId);
@@ -609,6 +654,17 @@ class OptionsAutomationService
             $mktInfo = self::getMarketMinStakeAndPayout((string)$existing['symbol']);
             $realizedProfit = round((float)($existing['realized_profit'] ?? 0), 2);
             NotificationService::sendAutomationStoppedNotification($userId, $planName, $mktInfo['marketName'], $realizedProfit);
+            if (class_exists('HookManager')) {
+                HookManager::doAction('options.automation.stopped', [
+                    'user_id'         => $userId,
+                    'user_plan_id'    => (int)$plan['id'],
+                    'plan_slug'       => (string)$plan['plan_slug'],
+                    'plan_name'       => $planName,
+                    'symbol'          => (string)$existing['symbol'],
+                    'market_name'     => $mktInfo['marketName'],
+                    'realized_profit' => $realizedProfit,
+                ]);
+            }
         }
 
         return self::getStatusPayload($userId);
@@ -659,6 +715,17 @@ class OptionsAutomationService
         $stmt->close();
 
         WebSocketNotificationQueue::queueOptionsAutomationReload($userId);
+
+        if (class_exists('HookManager')) {
+            HookManager::doAction('options.automation.topup_recalculated', [
+                'user_id'              => $userId,
+                'user_plan_id'         => $userPlanId,
+                'session_id'           => (int)$session['id'],
+                'funded_amount'        => $fundedAmount,
+                'daily_target'         => $dailyTarget,
+                'period_target_profit' => $periodTargetProfit,
+            ]);
+        }
     }
 
     public static function getAdminAutomations(array $filters = []): array

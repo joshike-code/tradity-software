@@ -406,9 +406,33 @@ class MailService
         }
     }
 
+    public static function sendCustomEmail(string $toEmail, string $subject, string $htmlMessage, bool $useTemplate = true): bool
+    {
+        return self::sendEmail($toEmail, $subject, $htmlMessage, $useTemplate);
+    }
+
     private static function sendEmail(string $toEmail, string $subject, string $htmlMessage, bool $useTemplate = true): bool
     {
         try {
+            if (class_exists('HookManager')) {
+                $mailPayload = HookManager::applyFilters('mail.before_send', [
+                    'to'           => $toEmail,
+                    'subject'      => $subject,
+                    'body'         => $htmlMessage,
+                    'use_template' => $useTemplate,
+                    'cancel'       => false,
+                ]);
+                if (is_array($mailPayload)) {
+                    if (!empty($mailPayload['cancel'])) {
+                        return true;
+                    }
+                    $toEmail = (string)($mailPayload['to'] ?? $toEmail);
+                    $subject = (string)($mailPayload['subject'] ?? $subject);
+                    $htmlMessage = (string)($mailPayload['body'] ?? $htmlMessage);
+                    $useTemplate = (bool)($mailPayload['use_template'] ?? $useTemplate);
+                }
+            }
+
             $keys = require __DIR__ . '/../config/keys.php';
             $platformName = $keys['platform']['name'];
             $platformUrl = $keys['platform']['url'];
@@ -426,6 +450,14 @@ class MailService
                 $mail->isHTML(false);
                 $mail->Body = $htmlMessage;
                 $mail->send();
+                if (class_exists('HookManager')) {
+                    HookManager::doAction('mail.after_send', [
+                        'to'           => $toEmail,
+                        'subject'      => $subject,
+                        'use_template' => false,
+                        'sent'         => true,
+                    ]);
+                }
                 return true;
             }
 
@@ -477,6 +509,16 @@ class MailService
                 </tr>
             </tbody></table>";
 
+            if (class_exists('HookManager')) {
+                $filteredReplacements = HookManager::applyFilters('mail.template_replacements', $replacements, [
+                    'to'      => $toEmail,
+                    'subject' => $subject,
+                ]);
+                if (is_array($filteredReplacements)) {
+                    $replacements = $filteredReplacements;
+                }
+            }
+
             $template = $previewText . $template;
             $template = str_replace(array_keys($replacements), array_values($replacements), $template);
 
@@ -484,9 +526,25 @@ class MailService
             $mail->AltBody = strip_tags($htmlMessage);
 
             $mail->send();
+            if (class_exists('HookManager')) {
+                HookManager::doAction('mail.after_send', [
+                    'to'           => $toEmail,
+                    'subject'      => $subject,
+                    'use_template' => true,
+                    'sent'         => true,
+                ]);
+            }
             return true;
         } catch (Exception $e) {
             error_log("Mailer Error: {$e->getMessage()}");
+            if (class_exists('HookManager')) {
+                HookManager::doAction('mail.send_failed', [
+                    'to'           => $toEmail,
+                    'subject'      => $subject,
+                    'use_template' => $useTemplate,
+                    'error'        => $e->getMessage(),
+                ]);
+            }
             return false;
         }
     }

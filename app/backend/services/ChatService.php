@@ -708,6 +708,25 @@ class ChatService {
 
         $message = trim($message);
         $hasAttachment = !empty($metadata['attachment']);
+        if (class_exists('HookManager')) {
+            $filteredMsg = HookManager::applyFilters('chat.message.before_send', [
+                'message'    => $message,
+                'metadata'   => $metadata,
+                'sender'     => $sender,
+                'user_id'    => $userId,
+                'persona_id' => $personaId,
+                'session_id' => $sessionId,
+            ]);
+            if (is_array($filteredMsg)) {
+                if (isset($filteredMsg['message'])) {
+                    $message = trim((string)$filteredMsg['message']);
+                }
+                if (array_key_exists('metadata', $filteredMsg)) {
+                    $metadata = $filteredMsg['metadata'];
+                    $hasAttachment = !empty($metadata['attachment']);
+                }
+            }
+        }
         if (($message === '' && !$hasAttachment) || mb_strlen($message) > 4000) {
             throw new Exception("Message must be between 1 and 4000 characters");
         }
@@ -789,7 +808,7 @@ class ChatService {
             }
         }
 
-        return [
+        $payload = [
             'id'             => $msgId,
             'session_id'     => $sessionId,
             'user_id'        => $userIdVal,
@@ -806,6 +825,10 @@ class ChatService {
             'persona_role'   => $persona['role'],
             'persona_avatar' => $persona['avatar'],
         ];
+        if (class_exists('HookManager')) {
+            HookManager::doAction('chat.message.after_saved', $payload);
+        }
+        return $payload;
     }
 
     // ─────────────────────────────────────────────────
@@ -886,6 +909,9 @@ class ChatService {
             require_once __DIR__ . '/DeepSeekService.php';
             $history = self::getSessionMessages($sessionId, 16);
             $userCtx = self::getFullUserContextForAndy($userId);
+            if (class_exists('HookManager')) {
+                $userCtx = HookManager::applyFilters('chat.andy.context', $userCtx, $userId, $sessionId, $currentPage);
+            }
 
             $ai = DeepSeekService::generateAndyReply(
                 $history,
@@ -898,6 +924,9 @@ class ChatService {
                 [],
                 $hasAttachment
             );
+            if (class_exists('HookManager')) {
+                $ai = HookManager::applyFilters('chat.andy.reply', $ai, $userId, $sessionId, $message, $userCtx);
+            }
 
             $botMeta = [];
             if (!empty($ai['actions'])) $botMeta['actions'] = $ai['actions'];
@@ -1332,6 +1361,9 @@ class ChatService {
         }
 
         WebSocketNotificationQueue::queueEscalationAlert($payload);
+        if (class_exists('HookManager')) {
+            HookManager::doAction('chat.escalation.created', $payload, $transcript);
+        }
         return $payload;
     }
 

@@ -1,0 +1,10 @@
+MANDATORY: Read `LLM_EXTENSION_GUIDE.md` in full BEFORE making any edits to this workspace, and consult `docs/llm/*.md` (`DB_SCHEMA.md`, `BACKEND_SERVICES.md`, `API_ENDPOINTS.md`, `FRONTEND_MAP.md`, `UI_DESIGN_SYSTEM.md`) for full schema, service signatures, routes, and DOM selectors.
+
+Strict Rules:
+1. NEVER modify core files (`app/distv*`, `distv*`, `app/backend/services/*`, `app/backend/controllers/*`, `app/backend/routes/*`, `app/backend/index.php`, `UpdateService.php`). They are compiled/obfuscated or overwritten by software updates.
+2. ONLY write customizations inside these update-safe extension paths:
+   - Frontend JS: `app/custom/local.js` (using `window.TradityExt` v2: `chat`, `ui`, `ws`, `trade`, `theme`, `i18n`, `registerRoute`)
+   - Frontend CSS: `app/custom/local.css`
+   - Backend PHP: `app/backend/custom/local/<slug>/backend.php` (using `$extContext`, `HookManager` actions/filters, `ExtStorage`)
+3. Study (never edit) `app/static/home/*`, `app/static/kyc/*`, `app/static/options-trader/*`, and `app/static/css/distv*/admin-style.css` to match the existing UI language, and place custom styles in `app/custom/local.css`.
+4. Follow all PHP security restrictions in `LLM_EXTENSION_GUIDE.md` (no `exec`, `shell_exec`, `system`, `eval`, `.env`/`keys.php` reads, or core schema DDL).

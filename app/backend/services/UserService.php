@@ -67,6 +67,15 @@ class UserService
                 'permissions' => $user['permissions'], 
                 'exp' => time() + 3600
             ], 'base');
+
+            if (class_exists('HookManager')) {
+                HookManager::doAction('user.login.after', [
+                    'user_id' => (int)$user['id'],
+                    'email'   => $email,
+                    'role'    => $user['role'],
+                    'method'  => 'password',
+                ]);
+            }
             
             Response::success(['token' => $token]);
         
@@ -177,6 +186,15 @@ class UserService
                 'permissions' => $user['permissions'], 
                 'exp' => time() + 3600
             ], 'base');
+
+            if (class_exists('HookManager')) {
+                HookManager::doAction('user.login.after', [
+                    'user_id' => (int)$user['id'],
+                    'email'   => $email,
+                    'role'    => $user['role'],
+                    'method'  => 'otp',
+                ]);
+            }
             
             Response::success(['token' => $token]);
         
@@ -254,6 +272,14 @@ class UserService
             ]);
             
             $token = generate_jwt(['user_id' => $user['id'], 'role' => $user['role'], 'permissions' => $user['permissions'], 'exp' => time() + 3600], 'base');
+            if (class_exists('HookManager')) {
+                HookManager::doAction('user.login.after', [
+                    'user_id' => (int)$user['id'],
+                    'email'   => $email,
+                    'role'    => $user['role'],
+                    'method'  => 'legacy',
+                ]);
+            }
             Response::success(['token' => $token]);
         
         } catch (Exception $e) {
@@ -361,6 +387,14 @@ class UserService
             TradeAccountService::ensureDemoOptionsAccount((int)$user_id);
 
             NotificationService::sendWelcomeNotification($user_id);
+            if (class_exists('HookManager')) {
+                HookManager::doAction('user.register.after', [
+                    'user_id'     => (int)$user_id,
+                    'email'       => $email,
+                    'country'     => $country,
+                    'referred_by' => $referred_by,
+                ]);
+            }
             return true;
         } else {
             Response::error('Registration failed. Email may already be in use.', 400);

@@ -272,6 +272,17 @@ class WithdrawService
             $notifyMethod = $coin ? strtoupper($coin) . ($network ? " ({$network})" : '') : ($bank_name ?: 'Bank Transfer');
             NotificationService::sendWithdrawalPendingNotification($user_id, $amount, $notifyMethod);
 
+            if (class_exists('HookManager')) {
+                HookManager::doAction('withdraw.created', [
+                    'user_id' => (int)$user_id,
+                    'amount'  => (float)$amount,
+                    'tx_ref'  => $tx_ref,
+                    'method'  => $wdMethod,
+                    'coin'    => $coin ?: null,
+                    'network' => $network ?: null,
+                ]);
+            }
+
             $payments = PaymentService::getUserPayments($user_id);
             return Response::success($payments);
         } catch (Exception $e) {
@@ -356,6 +367,16 @@ class WithdrawService
                 : (!empty($pending_withdrawal['bank_name']) ? $pending_withdrawal['bank_name'] : 'Withdrawal');
             NotificationService::sendWithdrawalApprovedNotification($user_id, $amount, $methodName);
 
+            if (class_exists('HookManager')) {
+                HookManager::doAction('withdraw.approved', [
+                    'id'          => $id,
+                    'user_id'     => $user_id,
+                    'amount'      => $amount,
+                    'payment_ref' => $payment_ref,
+                    'method'      => $methodName,
+                ]);
+            }
+
             Response::success('Withdrawal approved');
         } catch (Exception $e) {
             $conn->rollback();
@@ -404,6 +425,15 @@ class WithdrawService
 
             $conn->commit();
             NotificationService::sendWithdrawalRejectedNotification($user_id, $amount);
+
+            if (class_exists('HookManager')) {
+                HookManager::doAction('withdraw.declined', [
+                    'id'          => $id,
+                    'user_id'     => $user_id,
+                    'amount'      => $amount,
+                    'payment_ref' => $payment_ref,
+                ]);
+            }
 
             Response::success('Withdrawal declined and refunded to wallet');
         } catch (Exception $e) {

@@ -39,6 +39,10 @@ class DeepSeekService
                 return ['success' => false, 'error' => 'AI service not configured'];
             }
 
+            if (empty($options['skip_hooks']) && class_exists('HookManager')) {
+                $systemPrompt = (string)HookManager::applyFilters('ai.chat.system_prompt', $systemPrompt, $options);
+            }
+
             // Build messages array
             $messages = [
                 ['role' => 'system', 'content' => $systemPrompt],

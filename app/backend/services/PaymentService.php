@@ -38,6 +38,17 @@ class PaymentService
         $ok = $stmt->execute();
         $stmt->close();
 
+        if ($ok && class_exists('HookManager')) {
+            HookManager::doAction('payment.recorded', [
+                'user_id'     => $user_id,
+                'service'     => $service,
+                'direction'   => $direction,
+                'amount'      => $amount,
+                'tx_ref'      => $tx_ref,
+                'description' => $description,
+            ]);
+        }
+
         return $ok;
     }
 

@@ -59,6 +59,15 @@ class PlanService
                         $slug,
                         round((float)($row['balance'] ?? 0), 2)
                     );
+                    if (class_exists('HookManager')) {
+                        HookManager::doAction('plan.expired', [
+                            'user_plan_id' => (int)$row['id'],
+                            'user_id'      => (int)$row['user_id'],
+                            'plan_slug'    => $slug,
+                            'plan_name'    => $planName,
+                            'balance'      => round((float)($row['balance'] ?? 0), 2),
+                        ]);
+                    }
                 }
             }
             return;
@@ -110,6 +119,15 @@ class PlanService
                     $slug,
                     round((float)($row['balance'] ?? 0), 2)
                 );
+                if (class_exists('HookManager')) {
+                    HookManager::doAction('plan.expired', [
+                        'user_plan_id' => (int)$row['id'],
+                        'user_id'      => (int)$row['user_id'],
+                        'plan_slug'    => $slug,
+                        'plan_name'    => $planName,
+                        'balance'      => round((float)($row['balance'] ?? 0), 2),
+                    ]);
+                }
             }
         }
     }
@@ -316,7 +334,16 @@ class PlanService
         }
         $stmt->close();
 
-        return self::getPlanById($id);
+        $updatedPlan = self::getPlanById($id);
+        if (class_exists('HookManager')) {
+            HookManager::doAction('plan.updated', [
+                'plan_id'  => $id,
+                'previous' => $existing,
+                'plan'     => $updatedPlan,
+            ]);
+        }
+
+        return $updatedPlan;
     }
 
     public static function getActiveUserPlan(int $user_id): ?array
@@ -399,21 +426,33 @@ class PlanService
     {
         $active = self::getActiveUserPlan($user_id);
         if ($active) {
-            return [
+            $limits = [
                 'max_leverage' => (int)($active['live_max_leverage'] ?? $active['max_leverage']),
                 'min_spread'   => round((float)($active['live_min_spread'] ?? $active['min_spread']), 2),
                 'plan_slug'    => $active['plan_slug'],
                 'plan_name'    => $active['name'],
             ];
+        } else {
+            $free = self::getPlanBySlug('free');
+            $limits = [
+                'max_leverage' => $free ? (int)$free['max_leverage'] : 100,
+                'min_spread'   => $free ? round((float)$free['min_spread'], 2) : 2.50,
+                'plan_slug'    => 'free',
+                'plan_name'    => $free['name'] ?? 'Free',
+            ];
         }
 
-        $free = self::getPlanBySlug('free');
-        return [
-            'max_leverage' => $free ? (int)$free['max_leverage'] : 100,
-            'min_spread'   => $free ? round((float)$free['min_spread'], 2) : 2.50,
-            'plan_slug'    => 'free',
-            'plan_name'    => $free['name'] ?? 'Free',
-        ];
+        if (class_exists('HookManager')) {
+            $filtered = HookManager::applyFilters('plan.cfd_limits', $limits, [
+                'user_id'     => $user_id,
+                'active_plan' => $active,
+            ]);
+            if (is_array($filtered)) {
+                $limits = $filtered;
+            }
+        }
+
+        return $limits;
     }
 
     public static function getUserPlansPayload(int $user_id): array

@@ -1,4 +1,5 @@
 deploy.ps1
 build-update.php
+generate-llm-maps.php
 app/.env
 app/backend/.env

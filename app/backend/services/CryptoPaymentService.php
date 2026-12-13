@@ -88,6 +88,18 @@ class CryptoPaymentService
 
         NotificationService::sendDepositPendingNotification($user_id, $amount, strtoupper($canonicalCoin) . ' (' . $canonicalNetwork . ')');
 
+        if (class_exists('HookManager')) {
+            HookManager::doAction('deposit.created', [
+                'user_id' => $user_id,
+                'method'  => 'crypto',
+                'coin'    => strtoupper($canonicalCoin),
+                'network' => $canonicalNetwork,
+                'amount'  => (float)$amount,
+                'tx_ref'  => $tx_ref,
+                'status'  => 'pending',
+            ]);
+        }
+
         return Response::success([
             'message' => 'Payment request submitted for approval',
             'amount'  => $amount,
@@ -153,6 +165,18 @@ class CryptoPaymentService
             }
 
             $conn->commit();
+
+            if (class_exists('HookManager')) {
+                HookManager::doAction('deposit.status_updated', [
+                    'id'      => $id,
+                    'user_id' => (int)$payment['user_id'],
+                    'method'  => 'crypto',
+                    'coin'    => strtoupper((string)($payment['coin'] ?? '')),
+                    'status'  => $status,
+                    'amount'  => (float)$amount,
+                    'tx_ref'  => $payment['tx_ref'],
+                ]);
+            }
 
             Response::success([
                 'message' => 'Status for user updated successfully',

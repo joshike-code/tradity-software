@@ -502,7 +502,7 @@ class OptionsTradeService
                 'date'       => str_replace(' ', 'T', $createdAt) . 'Z',
             ];
 
-            return [
+            $buyPayload = [
                 'ok'             => true,
                 'contract'       => $contract,
                 'balance'        => $newBalance,
@@ -510,6 +510,10 @@ class OptionsTradeService
                 'account'        => $accountHash,
                 'accountType'    => $accountType,
             ];
+            if (class_exists('HookManager')) {
+                HookManager::doAction('options.contract.bought', $buyPayload);
+            }
+            return $buyPayload;
         } catch (\Throwable $e) {
             $conn->rollback();
             error_log('OptionsTradeService::buyContract error: ' . $e->getMessage());
@@ -749,7 +753,7 @@ class OptionsTradeService
                 'date'       => $closedIso,
             ];
 
-            return [
+            $settlePayload = [
                 'ok'                  => true,
                 'userId'              => $userId,
                 'account'             => $accountHash,
@@ -759,6 +763,10 @@ class OptionsTradeService
                 'statementEntry'      => $statementEntry,
                 'automationSessionId' => !empty($cRow['automation_session_id']) ? (int)$cRow['automation_session_id'] : null,
             ];
+            if (class_exists('HookManager')) {
+                HookManager::doAction('options.contract.settled', $settlePayload);
+            }
+            return $settlePayload;
         } catch (\Throwable $e) {
             $conn->rollback();
             error_log("OptionsTradeService::settleContract({$contractId}) error: " . $e->getMessage());

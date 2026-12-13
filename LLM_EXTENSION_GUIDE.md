@@ -1,0 +1,366 @@
+# Traditi Extension SDK & Architecture Guide (For LLMs)
+
+This guide defines the **only** supported contract for building custom features, UI modifications, and backend extensions on a Traditi installation.
+
+---
+
+## 1. Architecture Boundary (Critical Rules)
+
+1. **Core Files Are Read-Only:**
+   - The frontend (`app/distv*/bundle.js`, `distv*/bundle.js`) is compiled and obfuscated. **Never** attempt to patch `distv*/bundle.js`.
+   - Core backend files (`app/backend/services/*`, `app/backend/controllers/*`, `app/backend/routes/*`, `app/backend/index.php`, `app/backend/services/UpdateService.php`) are overwritten by software updates. **Never** modify core files.
+2. **Where Extensions Live:**
+   - **In-App AI Builder (DB-backed):** Stored in the `extensions` table and loaded at runtime via `app/custom/extensions.js` and `app/custom/extensions.css` (and `app/backend/custom/extensions/<slug>/backend.php`).
+   - **IDE / Local File Customization (Without Admin UI):**
+     - Frontend JS: `app/custom/local.js` (uses `window.TradityExt`, preserved across updates, paused automatically in `?safe_mode=1`).
+     - Frontend CSS: `app/custom/local.css` (preserved across updates, paused automatically in `?safe_mode=1`).
+     - Backend PHP (Optional): `app/backend/custom/local/<slug>/backend.php` (auto-loaded via `HookManager` and exposed at `/app/backend/api/ext/<slug>/<action>`).
+   - **Isolated Storage:** Use `ExtStorage` (`ext_storage` key-value table) instead of altering core database tables.
+
+---
+
+## 2. Frontend Extension Runtime (`window.TradityExt` v3.0)
+
+`window.TradityExt` is always available before extension scripts execute.
+
+### Core API, Events, Filters & Custom Routes
+
+```js
+// 1. Events (subscribe, once, unsubscribe, emit)
+TradityExt.on('app:ready', (state) => { ... });
+TradityExt.on('route:change', ({ path, slug, role, query }) => { ... });
+TradityExt.on('view:mounted', ({ path, slug, role, query }) => { ... });
+TradityExt.on('ws:message', (packet) => { ... });
+TradityExt.on('ws:status', (status) => { ... });
+TradityExt.once('extensions:loaded', ({ count }) => { ... });
+TradityExt.off('route:change', handler);
+
+// 2. Filters (transform data before core actions execute)
+TradityExt.addFilter('chat:before_send', (payload) => {
+  // Modify payload.text or return { ...payload, cancel: true } to block sending
+  return payload;
+}, 10);
+
+// 3. State, Query & Navigation
+const state = TradityExt.getState(); // { auth, role, permissions, user, wallet, platformName, theme, language, cfdsEnabled, optionsEnabled, route }
+const query = TradityExt.getQueryParams();
+TradityExt.navigate('home');
+TradityExt.navigateBack();
+
+// 4. Register Custom SPA Pages at /ext/<slug>
+TradityExt.registerRoute('my-calculator', (containerEl, { slug, params, query, state, ext }) => {
+  containerEl.innerHTML = `<div class="p-6 max-w-2xl mx-auto">...</div>`;
+}, { title: 'Profit Calculator', requireAuth: true });
+// Navigate via: TradityExt.navigate('ext/my-calculator');
+
+// 5. Authenticated API Wrapper, Toasts, Slots & Styles
+const res = await TradityExt.api('/api/ext/my-feature/status', { method: 'POST', body: { ok: true } });
+TradityExt.toast('Feature saved!', 'success'); // 'success' | 'error' | 'info' | 'warning'
+TradityExt.registerStyle('my-feature-css', `.my-badge { color: #10b981; }`);
+TradityExt.registerSlot('dashboard-banner', (containerEl, state) => `<div class="tradity-ext-card">Welcome!</div>`);
+TradityExt.isSafeMode();
+```
+
+### Extended Namespaces on `window.TradityExt`
+
+- **`TradityExt.chat` (SupportChatWidget Bridge — pierces Shadow DOM & `<iframe>`):**
+  - Methods: `open(opts)`, `close()`, `isOpen()`, `sendMessage(text, opts)`, `getState()`, `getMessages()`, `getIframeDocument()`, `getShadowRoot()`, `injectStyle(id, css)`, `registerComposerAction(id, { label, iconHtml, title, onClick })`, `addLocalMessage({ sender, message, metadata })`.
+  - Events: `chat:opened`, `chat:closed`, `chat:rendered`, `chat:messages_rendered`, `chat:message_sent`, `chat:message_received`.
+  - Filter: `chat:before_send`.
+  ```js
+  // Example: customize chat iframe style + add a quick-ticket button inside composer
+  TradityExt.chat.injectStyle('custom-chat-theme', `.ep-chat-window__header { background: #0f172a !important; }`);
+  TradityExt.chat.registerComposerAction('quick-quote', {
+    title: 'Insert Account Summary',
+    label: 'ID',
+    onClick: ({ input }) => {
+      const u = TradityExt.getState().user;
+      if (input && u) { input.value += ` [Account: ${u.email}]`; input.focus(); }
+    }
+  });
+  ```
+- **`TradityExt.ui`:** `modal({ title, body, confirmText, cancelText, onConfirm, onCancel, onClose, variant })` (automatically uses `DashboardModal` on User Dashboard/Auth/KYC, `QuillDesktop` / `Quill` on CFDs & Options Web Trader, and `ModalDialogue` on Admin Panel; optional `variant`: `'dashboard' | 'trader-desktop' | 'trader-mobile' | 'admin'`), `closeModals()`, `startLoader()`, `stopLoader()`, `observeDom(selector, cb, { once, root })` (returns `disconnect()`).
+- **`TradityExt.theme`:** `get()` (`{ mode, name, main, light, dark }`), `setCssVar('--name', value)`, `setColors({ main, light, dark })`.
+- **`TradityExt.i18n`:** `t(key, fallback)`, `getLanguage()`.
+- **`TradityExt.ws`:** `getStatus()`, `onMessage(cb)`, `onStatusChange(cb)`, `send(payload)`.
+- **`TradityExt.trade`:** `isCfdsEnabled()`, `isOptionsEnabled()`, `getCfdsState()` (`{ symbol, marketName, accountType, marketClosed, marginMetrics, openPositionsCount, openPositions, markets }`), `getOptionsState()` (`{ symbol, marketName, tradeMode, accountType, markets }`).
+- **`TradityExt.store`:** `get(key)`, `getAll()`, `set(partial, notify)` (sensitive keys blocked), `subscribe(cb)`, `fetch(methodName, ...args)` (invokes any `stateManager.fetch*`/`refresh*`), `refreshUser()`.
+- **`TradityExt.page`:** `getContext()` (`{ slug, title, category, purpose, path, query }`), `getRecentActions()`, `getCatalog()` (full `V2_PAGE_CATALOG`).
+- **`TradityExt.format`:** `balance(amount, symbol)`, `balanceWithSign(amount, symbol)`, `date(value)`, `dateTime(value)`.
+- **`TradityExt.services`:** `callApi(fnName, ...args)` (calls any non-restricted helper from `src/modules/api.js` listed in `docs/llm/FRONTEND_MAP.md`).
+- **`TradityExt.nav`:** `addAdminMenuItem({ id, label, href, iconHtml, onClick })`, `addUserMenuItem({ id, label, href, iconHtml, onClick })` (auto-mounts into sidebars on navigation).
+- **`TradityExt.auth`:** `isAuthenticated()`, `getRole()`, `hasPermission(perm)`.
+
+### Complete Project Reference Maps (`docs/llm/`)
+For exact table/column names, backend service signatures, REST API endpoints, frontend routes, page contexts, WebSocket packet types, and DOM selectors across the entire project, always consult:
+- `docs/llm/DB_SCHEMA.md` — Every MySQL table, column type, and key.
+- `docs/llm/BACKEND_SERVICES.md` — Every core/service PHP class, public method signature, and live `HookManager` hook.
+- `docs/llm/API_ENDPOINTS.md` — Every backend REST endpoint, HTTP methods, auth roles/permissions, and `?action=` values.
+- `docs/llm/FRONTEND_MAP.md` — Every SPA route, `V2_PAGE_CATALOG` entry, `stateManager` fetcher, WS packet type, `api.js` helper, and `data-testid`/`#id` selector.
+- `docs/llm/UI_DESIGN_SYSTEM.md` — Extracted CSS variables/tokens across all 5 UI zones and modal system.
+
+### Safe Frontend Practices
+- Always scope DOM queries and injected element IDs/classes with a unique prefix (e.g., `ext-my-slug-*`).
+- Check if an element already exists before appending it (`if (document.getElementById('ext-my-id')) return;`), because `route:change` and `view:mounted` fire on every SPA navigation.
+- Prefer `TradityExt.on('view:mounted', ({ slug, role }) => { ... })` when injecting UI into specific pages.
+- Clean up or re-render idempotently when navigating between views.
+
+---
+
+## 3. UI Design Language, Read-Only CSS References & Page Structures
+
+Always match the exact UI system of the page where your feature renders. **Do NOT mix Admin Bootstrap classes into User/Trading pages or vice versa.**
+
+### Read-Only Reference Stylesheets (Study Only — NEVER Modify)
+When working in an IDE, inspect these compiled/static CSS files to match colors, typography, spacing, and component classes, **never edit them**:
+- **User Dashboard & Auth (Login/Register):** `app/static/home/home.main.css`, `app/static/home/login.3p4es2svjbddf.css`, `app/static/home/1qmk9e72y4r3n.css`, `app/static/home/233l4174wl293.css`
+- **KYC Onboarding:** `app/static/home/home.main.css`, `app/static/kyc/quill.css`
+- **CFDs & Options Web Trader:** `app/static/options-trader/core.traditi-vendor.*.main.css` and `app/static/options-trader/core.vendor~*.main.css`
+- **Admin Panel:** `app/static/css/distv*/admin-style.css`, `app/static/css/distv*/admin-more-styles.css`
+
+### Shared Tokens, Theme & Global Containers
+- **Fonts:** `Inter`, `IBM Plex Sans`, `IBM Plex Mono`, `Red Hat Mono`.
+- **Theme Classes:** `document.documentElement` uses `light` / `dark`; `document.body` uses `theme--light` / `theme--dark`.
+- **Brand CSS Variables:** `--theme-color-main`, `--theme-color-light`, `--theme-color-dark`.
+- **Root DOM Containers:** `#root` (active view), `#modal_root` (modals), `#overlay`, `#tooltip`.
+- **Preloaded Globals:** `window.jQuery` (`$`), `window.bootstrap` (Bootstrap 5), `window.ApexCharts`, `window.i18next`.
+
+---
+
+### Zone A — User Dashboard (v2)
+- **Design System:** Tailwind utilities + Quill design tokens (`--quill-primitive-colour-*`, `bg-white`, `bg-neutral-50`, `text-neutral-800`, `text-neutral-600`, `rounded-2xl`, `rounded-3xl`, `bg-slate-solid-1200`).
+- **Layout Shell:**
+  `<div class="min-h-dvh bg-white">` → `<div class="mx-auto max-w-[1232px] flex min-h-dvh">` → `<aside class="z-60 hidden lg:flex flex-col w-74 shrink-0 border-e border-neutral-200 bg-white h-screen sticky top-0">` + `<main class="flex-1 min-w-0 px-0 lg:px-8 ... pt-0 space-y-8 lg:pt-6">`.
+- **Common Route Slugs:** `home`, `portfolio`, `cfds`, `options`, `profile`, `reports`, `deposit-usd`, `crypto-address`, `withdraw-usd`, `crypto-withdrawal`, `transfer`, `free-plan`, `basic-plan`, `premium-plan`, `vip-plan`.
+- **Sample User Dashboard Card + Quill Primary Button:**
+```html
+<section class="ext-my-card px-4 lg:px-0">
+  <div class="rounded-2xl border border-neutral-200 bg-white p-6 shadow-sm">
+    <div class="flex items-center justify-between gap-4 mb-4">
+      <h2 class="text-lg font-bold text-neutral-800">Feature Title</h2>
+      <span class="rounded-full bg-neutral-100 px-3 py-1 text-xs font-medium text-neutral-700">Badge</span>
+    </div>
+    <p class="text-sm text-neutral-600 mb-5">Clean description matching dashboard typography.</p>
+    <button type="button"
+      class="quill-button-2ZuB7 quill-primary-s1sM6 quill-md-hH4h3 quill-normal-zedhv quill-theme-component_button-md">
+      <span class="quill-label-UJ3Zt">Primary Action</span>
+    </button>
+  </div>
+</section>
+```
+
+---
+
+### Zone B — Login & Auth Pages (`login`, `register`, `verify`, `new-password`)
+- **Design System:** `static/home/login.*.css` + `home.main.css` + Quill inputs/buttons.
+- **Layout Shell:** Split-screen `<main class="flex lg:min-h-screen">` with left marketing/feature pane and right `<div class="flex w-full flex-col lg:min-h-screen lg:w-1/2">` → `<div class="flex flex-col px-6 pb-6 lg:flex-1 lg:pb-8">` → `<div class="mx-auto flex w-full max-w-100 flex-col lg:flex-1">`.
+- **Sample Auth Notice Block:**
+```html
+<div class="mt-4 rounded-xl border border-neutral-200 bg-neutral-50 p-4 text-sm text-neutral-700">
+  <strong class="font-semibold text-neutral-800">Note:</strong> Custom auth helper text.
+</div>
+```
+
+---
+
+### Zone C — KYC Onboarding (`kyc` / `new-dashboard-kyc`)
+- **Design System:** `static/home/home.main.css` + `static/kyc/quill.css`. Centered single-column onboarding flow (`personal-details`, `verify-contact`, `poi`, `poa`, `poa-manual`, `account-opening-reason`, `terms-of-use` via `?tab=`).
+- **Layout Shell & Key Selectors:**
+```html
+<div class="min-h-dvh bg-white flex flex-col p-4">
+  <div class="mx-auto flex w-full max-w-[608px] flex-1 flex-col">
+    <div class="sticky top-0 z-10 bg-white pt-4 pb-3 mb-6 space-y-3">
+      <!-- Top bar with [data-testid="onboarding-btn-back"], [data-testid="onboarding-btn-livechat"], [data-testid="onboarding-btn-close"] -->
+      <!-- Progress bar: [data-testid="onboarding-progress-track"] > [data-testid="onboarding-progress-fill"] + [data-testid="onboarding-text-step-count"] -->
+    </div>
+    <!-- Active KYC tab step content -->
+  </div>
+</div>
+```
+
+---
+
+### Zone D — CFDs & Options Web Trader (`cfds`, `options`, `automate`)
+- **Design System:** Full-viewport terminal (`static/options-trader/core.*.main.css`) with dark/light semantic tokens (`--semantic-color-slate-solid-surface-frame-low`, `--semantic-color-slate-solid-surface-frame-mid`, `--semantic-color-slate-solid-textIcon-normal-highest`, `--semantic-color-slate-solid-border-inverse-mid`, `--color-text-primary`, `--color-surface-section`, `--core-borderRadius-400`). Has separate desktop and mobile views.
+- **Layout Shell (Desktop):**
+```html
+<div id="app_contents" class="app-contents">
+  <div data-testid="dt_themed_scrollbars" class="dc-themed-scrollbars dc-themed-scrollbars__autohide">
+    <div class="app-shell">
+      <!-- Left icon sidebar ([data-testid="dt_sidebar_language"], settings, etc.) + .dc-flyout drawers -->
+      <div class="app-shell__main-content">
+        <div class="trade">
+          <!-- TradeHeader (.account-header__container, #account-header-id-badge) -->
+          <div class="trade__grid">
+            <div class="trade__chart-tooltip">
+              <section class="trade__chart trade__chart--with-borderRadius">
+                <div id="trade" class="smartcharts smartcharts-main">...</div>
+              </section>
+              <!-- BottomPositionsPanel + BalanceBar -->
+            </div>
+            <div class="trade__parameter" id="trade-parameter-root">
+              <div class="trade-params" id="trade-params-container">
+                <div class="trade-params__content" id="trade-params-main-content">...</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+```
+- **Styling Tip:** Use CSS variables (`var(--semantic-color-slate-solid-surface-frame-low)`, `var(--semantic-color-slate-solid-textIcon-normal-highest)`) so injected widgets adapt cleanly between dark and light trader themes.
+
+---
+
+### Zone E — Admin Panel (`admin-home`, `lists`, `settings`, `crm-dashboard`, `add-feature`, etc.)
+- **Design System:** Bootstrap 5 + DexignZone template (`static/css/distv*/admin-style.css` + `admin-more-styles.css`).
+- **Layout Shell & Sample Admin Card:**
+```html
+<div class="page-wraper">
+  <header class="header"><div class="main-bar"><div class="container"><div class="header-content">
+    <div class="left-content">...</div><div class="right-content">...</div>
+  </div></div></div></header>
+  <div class="page-content bottom-content">
+    <div class="sidebar style-2 show"><ul class="nav navbar-nav">...</ul></div>
+    <div class="container mt-4">
+      <div class="row g-4">
+        <div class="col-12 col-md-6">
+          <div class="card shadow-sm">
+            <div class="card-header"><strong>Admin Widget</strong></div>
+            <div class="card-body">
+              <p class="text-muted mb-3">Uses Bootstrap 5 grid, cards, and form controls.</p>
+              <button type="button" class="btn btn-primary btn-sm">Save</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+```
+- **Common Admin Route Slugs:** `admin-home`, `lists`, `users`, `user-details`, `accounts`, `trades`, `cfds-markets`, `cfds-positions`, `options-markets`, `pending-deposits`, `pending-withdrawals`, `payments`, `settings`, `platform-settings`, `crm-dashboard`, `add-feature`.
+
+---
+
+## 4. Backend Extension SDK (Optional PHP)
+
+Only include `backend_php` if the feature needs server-side logic, persistence, webhooks, or custom API endpoints.
+
+### Custom Endpoint Dispatch (`/api/ext/<slug>/<action>`)
+When a frontend calls `TradityExt.api('/api/ext/<slug>/<action>')`, the backend executes `backend.php` and provides `$extContext`:
+
+```php
+<?php
+// $extContext is available when invoked via /api/ext/<slug>/<action>:
+// [
+//   'slug'    => string,        // Extension slug
+//   'action'  => string,        // URL action segment
+//   'method'  => string,        // HTTP method (GET, POST, PUT, DELETE)
+//   'input'   => array,         // Decoded JSON body
+//   'query'   => array,         // $_GET params
+//   'user'    => object|null,   // Authenticated JWT user (user_id, role, email) or null
+//   'storage' => ExtStorage::class
+// ]
+
+if (isset($extContext)) {
+    $slug = $extContext['slug'];
+    $action = $extContext['action'];
+
+    if ($action === 'ping') {
+        Response::success(['status' => 'ok', 'slug' => $slug]);
+    }
+
+    if ($action === 'save_note') {
+        if (!$extContext['user']) {
+            Response::error('Unauthorized', 401);
+        }
+        $note = trim((string)($extContext['input']['note'] ?? ''));
+        ExtStorage::set($slug, 'note_' . (int)$extContext['user']->user_id, $note);
+        Response::success(['saved' => true]);
+    }
+
+    Response::error('Unknown action', 404);
+}
+```
+
+### Lifecycle Hooks (`HookManager`)
+Extensions loaded on backend boot can register actions or filters:
+```php
+<?php
+HookManager::addAction('chat.message.after_saved', function (array $msg) {
+    // React to saved chat messages (e.g. forward to webhook)
+}, 10, 'my-slug');
+
+HookManager::addFilter('ai.chat.system_prompt', function (string $prompt, array $options) {
+    return $prompt . "\nAlways mention our 24/7 VIP desk for verified accounts.";
+}, 10, 'my-slug');
+```
+**Available Actions (`HookManager::addAction`):**
+- Boot: `ext.init`
+- Auth: `user.login.after` (`user_id, email, role, method`), `user.register.after` (`user_id, email, country, referred_by`)
+- Wallet, Deposits, Transfers & Withdrawals: `wallet.credited`, `wallet.debited`, `deposit.created`, `deposit.status_updated`, `transfer.executed`, `payment.recorded`, `withdraw.created`, `withdraw.approved`, `withdraw.declined`
+- Trading: `cfds.order.placed`, `cfds.position.closed`, `options.contract.bought`, `options.contract.settled`
+- Support Chat: `chat.message.after_saved` (`$payload`), `chat.escalation.created` (`$payload, $transcript`)
+
+**Available Filters (`HookManager::addFilter`):**
+- `ai.chat.system_prompt` (`string $systemPrompt, array $options`)
+- `chat.message.before_send` (`array ['message', 'metadata', 'sender', 'user_id', 'persona_id', 'session_id']`)
+- `chat.andy.context` (`array $userCtx, int $userId, int $sessionId, string $currentPage`)
+- `chat.andy.reply` (`array $ai, int $userId, int $sessionId, string $message, array $userCtx`)
+
+### Isolated Persistence (`ExtStorage`)
+```php
+ExtStorage::get($slug, 'settings', ['enabled' => true]);
+ExtStorage::set($slug, 'settings', ['enabled' => false]);
+ExtStorage::delete($slug, 'settings');
+ExtStorage::all($slug); // returns associative array of all keys for this extension
+```
+
+### Database Access (Read-Only Core Queries)
+If reading core tables via `Database::getConnection()`, always use **prepared statements** (`$conn->prepare(...)`) and **never** run `DROP`, `TRUNCATE`, `ALTER`, or modify core schema.
+
+### Strict PHP Security Rules (Enforced by Static Validator)
+The following are **blocked** and will fail validation:
+- Process/shell execution: `exec`, `shell_exec`, `system`, `passthru`, `proc_open`, `popen`, `pcntl_exec`, backticks (`` ` ``)
+- Dynamic code execution: `eval`, `assert`, `create_function`
+- System/env tampering: `dl`, `ini_set`, `putenv`, `apache_setenv`, `chmod`, `chown`, `symlink`, `link`
+- Accessing sensitive paths: `.env`, `keys.php`, `UpdateService.php`, `AuthMiddleware.php`, or `../..` directory traversal
+- Destructive DDL SQL: `DROP TABLE`, `TRUNCATE TABLE`, `ALTER TABLE`
+
+---
+
+## 5. IDE / Local File Customization (Without Admin UI)
+
+When customizing this installation directly from an AI IDE (Cursor, VS Code, Claude Code, Antigravity, Windsurf):
+
+1. **Frontend Customizations:**
+   - Edit `app/custom/local.js` using `window.TradityExt` (`TradityExt.on('view:mounted', ...)`, `TradityExt.api(...)`, `TradityExt.toast(...)`).
+   - Edit `app/custom/local.css` for custom styles.
+   - Do **not** edit `app/custom/extensions.js` or `app/distv*/bundle.js`.
+2. **Backend Customizations (Optional PHP):**
+   - Create `app/backend/custom/local/<slug>/backend.php` (where `<slug>` is lowercase `a-z`, `0-9`, `-`, `_`).
+   - It is automatically loaded by `HookManager` on boot and exposed at `/app/backend/api/ext/<slug>/<action>` with `$extContext` and `ExtStorage`.
+   - Before loading, `ExtensionValidator::validatePhp()` checks syntax and security rules. If validation fails or a runtime/fatal error occurs, a `.disabled` marker file (`app/backend/custom/local/<slug>/.disabled`) is created automatically so the core app stays online. Fix the error and delete `.disabled` to re-enable.
+3. **Update Safety & Recovery:**
+   - All files inside `app/custom/` and `app/backend/custom/` are excluded from core update ZIPs.
+   - Append `?safe_mode=1` to any URL to pause both DB-backed and local extensions immediately.
+
+---
+
+## 6. Required JSON Output Format (For In-App AI Generation)
+
+When generating or updating a feature, return a **single valid JSON object** with these exact keys:
+
+```json
+{
+  "name": "Human-readable feature title",
+  "slug": "lowercase-kebab-slug",
+  "description": "Short 1-2 sentence summary of what the feature does",
+  "frontend_js": "// Vanilla JS using window.TradityExt (or empty string)",
+  "style_css": "/* Scoped CSS (or empty string) */",
+  "backend_php": "<?php\n// Optional PHP for /api/ext/<slug>/<action> or HookManager (or empty string)",
+  "notes": "Brief usage/testing notes for the site owner"
+}
+```

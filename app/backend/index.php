@@ -48,6 +48,11 @@ if($method === 'OPTIONS') {
 $keys = require __DIR__ . '/config/keys.php';
 $host = $keys['system']['host_link'];
 
+require_once __DIR__ . '/core/HookManager.php';
+if ($request !== $host.'api/admin/extensions') {
+    HookManager::loadEnabledBackendExtensions();
+}
+
 
 switch($request) {
 
@@ -510,7 +515,20 @@ switch($request) {
         require 'routes/logClientError.php';
         break;
 
+    case $host.'api/admin/extensions':
+        require 'routes/admin/extensions.php';
+        break;
+
+    case $host.'api/extensions/manifest':
+        require 'routes/extensions.php';
+        break;
+
     default:
+        if (preg_match('#^' . preg_quote($host, '#') . 'api/ext/([a-z0-9_-]+)/([a-z0-9_-]+)$#i', $request, $extMatches)) {
+            require_once __DIR__ . '/services/ExtensionService.php';
+            ExtensionService::dispatchCustomEndpoint($extMatches[1], $extMatches[2]);
+            break;
+        }
         Response::error('Route not found', 404);
         break;
 }

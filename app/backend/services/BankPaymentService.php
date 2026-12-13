@@ -67,6 +67,16 @@ class BankPaymentService
 
         NotificationService::sendDepositPendingNotification($user_id, (float)$amount, 'Bank Transfer');
 
+        if (class_exists('HookManager')) {
+            HookManager::doAction('deposit.created', [
+                'user_id' => $user_id,
+                'method'  => 'bank',
+                'amount'  => (float)$amount,
+                'tx_ref'  => $tx_ref,
+                'status'  => 'pending',
+            ]);
+        }
+
         return Response::success([
           'message' => 'Payment request submitted for approval',
           'amount' => $amount,
@@ -109,6 +119,17 @@ class BankPaymentService
           NotificationService::sendDepositApprovedNotification((int)$payment['user_id'], (float)$amount, 'Bank Transfer');
         } elseif ($status === 'failed') {
           NotificationService::sendDepositRejectedNotification((int)$payment['user_id'], (float)$amount);
+        }
+
+        if (class_exists('HookManager')) {
+          HookManager::doAction('deposit.status_updated', [
+            'id'      => $id,
+            'user_id' => (int)($payment['user_id'] ?? 0),
+            'method'  => 'bank',
+            'status'  => $status,
+            'amount'  => (float)$amount,
+            'tx_ref'  => $payment['tx_ref'] ?? null,
+          ]);
         }
 
         Response::success([

@@ -1,0 +1,112 @@
+# Traditi UI Design System & CSS Tokens Reference
+
+Read-only study guide. Never edit core static CSS files; put custom styles in `style_css` (in-app) or `app/custom/local.css` (IDE).
+
+## Admin Panel Tokens (`app/static/css/distv*/admin-style.css`)
+- `--primary: #027335;`
+- `--primary-light: rgba(255, 251, 246, 0.80);`
+- `--primary-light-2: #FFCD90;`
+- `--bg-gradient: linear-gradient(228.99deg, #027335 26.74%, #5fa980 109.9%);`
+- `--primary-hover: #01411e;`
+- `--primary-dark: black;`
+- `--secondary: #28B0CE;`
+- `--rgba-primary-1: rgba(2, 115, 53, 0.1);`
+- `--rgba-primary-2: rgba(2, 115, 53, 0.2);`
+- `--rgba-primary-3: rgba(2, 115, 53, 0.3);`
+- `--rgba-primary-4: rgba(2, 115, 53, 0.4);`
+- `--rgba-primary-5: rgba(2, 115, 53, 0.5);`
+- `--rgba-primary-6: rgba(2, 115, 53, 0.6);`
+- `--rgba-primary-7: rgba(2, 115, 53, 0.7);`
+- `--rgba-primary-8: rgba(2, 115, 53, 0.8);`
+- `--rgba-primary-9: rgba(2, 115, 53, 0.9);`
+- `--font-family-base: Poppins, sans-serif;`
+- `--font-family-title: Poppins, sans-serif;`
+- `--border-radius-base: 12px;`
+- `--border-radius-sm: 5px;`
+- `--border-color: #E8EFF3;`
+- `--border-color-2: #F0F0F0;`
+- `--body-color: #6d898f;`
+- `--dark: #293041;`
+- `--bg-white: #FFF;`
+- `--title: #2F2F2F;`
+- `--card-bg: #fff;`
+- `--theme-text-color: #fff;`
+- `--bs-gray-100: #f8f9fa;`
+- `--bs-gray-200: #e9ecef;`
+
+## User Dashboard / Login / KYC Tokens (`app/static/home/home.main.css` & `app/static/kyc/quill.css`)
+- `--quill-primitive-colour-black-opacity-50: #0000;`
+- `--quill-primitive-colour-black-opacity-75: #0000000a;`
+- `--quill-primitive-colour-black-opacity-100: #00000014;`
+- `--quill-primitive-colour-black-opacity-200: #00000029;`
+- `--quill-primitive-colour-black-opacity-300: #0000003d;`
+- `--quill-primitive-colour-black-opacity-400: #00000052;`
+- `--quill-primitive-colour-black-opacity-500: #0006;`
+- `--quill-primitive-colour-black-opacity-600: #0000007a;`
+- `--quill-primitive-colour-black-opacity-700: #0000008f;`
+- `--quill-primitive-colour-black-opacity-800: #000000a3;`
+- `--quill-primitive-colour-black-opacity-900: #000000b8;`
+- `--quill-primitive-colour-black-opacity-1000: #000c;`
+- `--quill-primitive-colour-black-opacity-1100: #000000e0;`
+- `--quill-primitive-colour-blue-opacity-50: #2c9aff00;`
+- `--quill-primitive-colour-blue-opacity-75: #2c9aff0a;`
+- `--quill-primitive-colour-blue-opacity-100: #2c9aff14;`
+- `--quill-primitive-colour-blue-opacity-200: #2c9aff29;`
+- `--quill-primitive-colour-blue-opacity-300: #2c9aff3d;`
+- `--quill-primitive-colour-blue-opacity-400: #2c9aff52;`
+- `--quill-primitive-colour-blue-opacity-500: #2c9aff66;`
+- `--quill-primitive-colour-blue-opacity-600: #2c9aff7a;`
+- `--quill-primitive-colour-blue-opacity-700: #2c9aff8f;`
+- `--quill-primitive-colour-blue-opacity-800: #2c9affa3;`
+- `--quill-primitive-colour-blue-opacity-900: #2c9affb8;`
+- `--quill-primitive-colour-blue-opacity-1000: #2c9affcc;`
+- `--quill-primitive-colour-blue-opacity-1100: #2c9affe0;`
+- `--quill-primitive-colour-blue-solid-100: #e6f5ff;`
+- `--quill-primitive-colour-blue-solid-200: #bfe7ff;`
+- `--quill-primitive-colour-blue-solid-300: #99d8ff;`
+- `--quill-primitive-colour-blue-solid-400: #73c9ff;`
+- `--quill-primitive-colour-blue-solid-500: #53b9ff;`
+- `--quill-primitive-colour-blue-solid-600: #3daaff;`
+- `--quill-primitive-colour-blue-solid-700: #2c9aff;`
+- `--quill-primitive-colour-blue-solid-800: #1789e1;`
+- `--quill-primitive-colour-blue-solid-900: #0777c4;`
+
+## CFDs & Options Web Trader Tokens (`app/static/options-trader/*.css`)
+- `--semantic-color-slate-solid-surface-frame-low: #fff;`
+- `--semantic-color-slate-solid-surface-frame-mid: #f6f7f8;`
+- `--semantic-color-monochrome-textIcon-normal-high: rgba(0, 0, 0, 0.72);`
+- `--semantic-color-monochrome-textIcon-normal-mid: rgba(0, 0, 0, 0.48);`
+- `--semantic-color-slate-solid-textIcon-normal-highest: #000;`
+- `--semantic-color-monochrome-border-normal-low: rgba(0, 0, 0, 0.04);`
+- `--semantic-color-monochrome-border-normal-mid: rgba(0, 0, 0, 0.08);`
+- `--semantic-color-monochrome-border-normal-high: rgba(0, 0, 0, 0.16);`
+- `--semantic-color-monochrome-surface-normal-lowest: rgba(0, 0, 0, 0.04);`
+- `--semantic-color-monochrome-surface-normal-low: rgba(0, 0, 0, 0.08);`
+- `--semantic-color-monochrome-surface-normal-midHigh: rgba(0, 0, 0, 0.24);`
+- `--semantic-color-slate-solid-border-inverse-mid: #181c25;`
+- `--core-borderRadius-50: 0px;`
+- `--core-borderRadius-100: 2px;`
+- `--core-borderRadius-200: 4px;`
+- `--core-borderRadius-300: 6px;`
+- `--core-borderRadius-400: 8px;`
+- `--core-borderRadius-500: 10px;`
+- `--core-borderRadius-600: 12px;`
+- `--core-borderRadius-700: 14px;`
+- `--core-borderRadius-800: 16px;`
+- `--core-borderRadius-900: 18px;`
+- `--core-borderRadius-1000: 20px;`
+- `--core-borderRadius-1100: 22px;`
+- `--core-borderRadius-1200: 24px;`
+- `--core-borderRadius-1300: 26px;`
+- `--core-borderRadius-1400: 28px;`
+- `--core-borderRadius-1500: 30px;`
+- `--core-borderRadius-1600: 32px;`
+- `--core-borderRadius-1700: 34px;`
+- `--core-borderRadius-1800: 36px;`
+- `--core-borderRadius-1900: 38px;`
+
+## Native Modal System (`TradityExt.ui.modal(...)`)
+- User Dashboard / Auth / KYC: `DashboardModal` (Tailwind bottom-sheet on mobile, centered `rounded-3xl` card on desktop).
+- CFDs & Options Web Trader Desktop: `QuillDesktop` (`.quill-modal__background` / `.quill-modal__container`).
+- CFDs & Options Web Trader Mobile: `Quill` (`.quill-action-sheet--portal`).
+- Admin Panel: `ModalDialogue` (Bootstrap 5 `.modal`).

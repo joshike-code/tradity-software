@@ -1,0 +1,518 @@
+# Traditi Frontend Complete Reference Map
+
+## 1. SPA Routes (`src/modules/router.js`)
+(`pageAuth`: 0=public/any, 1=unauthenticated only, 2=authenticated required)
+- `/error` → `Error.js` (auth:0)
+- `/login` → `Login.js` (auth:1)
+- `/login-password` → `LoginPassword.js` (auth:1)
+- `/new-password` → `NewPassword.js` (auth:1)
+- `/register` → `Register.js` (auth:1)
+- `/register-email` → `RegisterEmail.js` (auth:1)
+- `/verify` → `Verify.js` (auth:1)
+- `/credential_error` → `ChangeCredError.js` (auth:0)
+- `/change-cred-password` → `ChangeCredPassword.js` (auth:0)
+- `/change-cred-email` → `ChangeCredEmail.js` (auth:0)
+- `/ext/:slug` → `ExtensionRouteView.js` (auth:0)
+- `//` → `Home.js` (auth:2 roles:['user'])
+- `/home` → `Home.js` (auth:2 roles:['user'])
+- `/free-plan` → `FreePlan.js` (auth:2 roles:['user'])
+- `/basic-plan` → `BasicPlan.js` (auth:2 roles:['user'])
+- `/premium-plan` → `PremiumPlan.js` (auth:2 roles:['user'])
+- `/vip-plan` → `VipPlan.js` (auth:2 roles:['user'])
+- `/cfds` → `Cfds.js` (auth:2 roles:['user'])
+- `/options` → `Options.js` (auth:2 roles:['user'])
+- `/new` → `NewMenu.js` (auth:2 roles:['user'])
+- `/unified-wallet` → `UnifiedWallet.js` (auth:2 roles:['user'])
+- `/simplified-transfers` → `SimplifiedTransfers.js` (auth:2 roles:['user'])
+- `/new-look` → `NewLook.js` (auth:2 roles:['user'])
+- `/passkeys-biometrics` → `PasskeysBiometrics.js` (auth:2 roles:['user'])
+- `/mobile-app` → `MobileApp.js` (auth:2 roles:['user'])
+- `/portfolio` → `Portfolio.js` (auth:2 roles:['user'])
+- `/deposit-usd` → `DepositUsd.js` (auth:2 roles:['user'])
+- `/crypto-address` → `CryptoAddress.js` (auth:2 roles:['user'])
+- `/withdraw-usd` → `WithdrawUsd.js` (auth:2 roles:['user'])
+- `/crypto-withdrawal` → `CryptoWithdrawal.js` (auth:2 roles:['user'])
+- `/select-crypto` → `SelectCrypto.js` (auth:2 roles:['user'])
+- `/select-network` → `SelectNetwork.js` (auth:2 roles:['user'])
+- `/payment/callback` → `PaymentCallback.js` (auth:2 roles:['user'])
+- `/transfer` → `Transfer.js` (auth:2 roles:['user'])
+- `/transfer-successful` → `TransferSuccessful.js` (auth:2 roles:['user'])
+- `/profile` → `Profile.js` (auth:2 roles:['user'])
+- `/personal-details` → `PersonalDetails.js` (auth:2 roles:['user'])
+- `/home-address` → `HomeAddress.js` (auth:2 roles:['user'])
+- `/additional-info` → `AdditionalInfo.js` (auth:2 roles:['user'])
+- `/tax-info` → `TaxInfo.js` (auth:2 roles:['user'])
+- `/financial-assessment` → `FinancialAssessment.js` (auth:2 roles:['user'])
+- `/proof-of-identity` → `ProofOfIdentity.js` (auth:2 roles:['user'])
+- `/proof-of-address` → `ProofOfAddress.js` (auth:2 roles:['user'])
+- `/kyc-success` → `KycSuccess.js` (auth:2 roles:['user'])
+- `/kyc` → `KycMain.js` (auth:2 roles:['user'])
+- `/setup-complete` → `SetupComplete.js` (auth:2 roles:['user'])
+- `/phone-number` → `PhoneNumber.js` (auth:2 roles:['user'])
+- `/passkeys` → `Passkeys.js` (auth:2 roles:['user'])
+- `/language` → `Language.js` (auth:2 roles:['user'])
+- `/two-factor-auth` → `TwoFactorAuth.js` (auth:2 roles:['user'])
+- `/close-account` → `CloseAccountNew.js` (auth:2 roles:['user'])
+- `/change-mail` → `ChangeMail.js` (auth:2 roles:['user'])
+- `/change-password` → `ChangePassword.js` (auth:2 roles:['user'])
+- `/options-trade` → `OptionsTrade.js` (auth:2 roles:['user'])
+- `/reports` → `Reports.js` (auth:2 roles:['user'])
+- `/positions` → `Positions.js` (auth:2 roles:['user'])
+- `/automate` → `Automate.js` (auth:2 roles:['user'])
+- `/menu` → `Menu.js` (auth:2 roles:['user'])
+- `/cfds-trade` → `CfdsTrade.js` (auth:2 roles:['user'])
+- `/traderhub` → `TraderHub.js` (auth:2 roles:['user'])
+- `/trade` → `CfdsTrade.js` (auth:2 roles:['user'])
+- `/trade-positions` → `TradePositions.js` (auth:2 roles:['user'])
+- `/reports_trade` → `Reports_old.js` (auth:2 roles:['user'])
+- `/pending-orders` → `PendingOrders.js` (auth:2 roles:['user'])
+- `/trade-table` → `TradeTable.js` (auth:2 roles:['user'])
+- `/statement` → `Statement.js` (auth:2 roles:['user'])
+- `/deposit` → `Deposit.js` (auth:2 roles:['user'])
+- `/withdrawal` → `Withdrawal.js` (auth:2 roles:['user'])
+- `/transaction-history` → `TransactionHistory.js` (auth:2 roles:['user'])
+- `/transfer-trade` → `TransferTrade.js` (auth:2 roles:['user'])
+- `/account` → `Account.js` (auth:2 roles:['user'])
+- `/trading-assessment` → `TradingAssessment.js` (auth:2 roles:['user'])
+- `/financial-assessment-old` → `FinancialAssessmentOld.js` (auth:2 roles:['user'])
+- `/identity-verification` → `IdentityVerification.js` (auth:2 roles:['user'])
+- `/income-verification` → `IncomeVerification.js` (auth:2 roles:['user'])
+- `/address-verification` → `AddressVerification.js` (auth:2 roles:['user'])
+- `/email-passwords` → `EmailPasswords.js` (auth:2 roles:['user'])
+- `/login-history` → `LoginHistory.js` (auth:2 roles:['user'])
+- `/close-account-old` → `CloseAccount.js` (auth:2 roles:['user'])
+- `/account-settings` → `AccountSettings.js` (auth:2 roles:['user'])
+- `/language` → `LanguageTrade.js` (auth:2 roles:['user'])
+- `/payment-direct` → `PaymentDirect.js` (auth:0)
+- `/flutter-payment` → `FlutterPayment.js` (auth:0)
+- `/new-kyc` → `NewKyc.js` (auth:2 roles:['user'])
+- `/bot-trading` → `BotTrading.js` (auth:2 roles:['user'])
+- `/admin-home` → `AdminHome.js` (auth:2 roles:['admin'])
+- `/admin-profile` → `AdminProfile.js` (auth:2 roles:['admin'])
+- `/admin-edit-profile` → `AdminEditProfile.js` (auth:2 roles:['admin'])
+- `/admin-change-password` → `AdminChangePassword.js` (auth:2 roles:['admin'])
+- `/lists` → `Lists.js` (auth:2 roles:['admin'])
+- `/settings` → `Settings.js` (auth:2 roles:['admin'])
+- `/users` → `Users.js` (auth:2 roles:['admin'])
+- `/user-details` → `UserDetails.js` (auth:2 roles:['admin'])
+- `/add-user` → `AddUser.js` (auth:2 roles:['admin'])
+- `/user-kyc` → `UserKyc.js` (auth:2 roles:['admin'])
+- `/mail-user` → `MailUser.js` (auth:2 roles:['admin'])
+- `/accounts` → `Accounts.js` (auth:2 roles:['admin'])
+- `/account-details` → `AccountDetails.js` (auth:2 roles:['admin'])
+- `/bot-trades` → `BotTrades.js` (auth:2 roles:['admin'])
+- `/bot-trade-details` → `BotTradeDetails.js` (auth:2 roles:['admin'])
+- `/trade-alters` → `TradeAlters.js` (auth:2 roles:['admin'])
+- `/trades` → `Trades.js` (auth:2 roles:['admin'])
+- `/trade-details` → `TradeDetails.js` (auth:2 roles:['admin'])
+- `/pairs` → `Pairs.js` (auth:2 roles:['admin'])
+- `/pair-details` → `PairDetails.js` (auth:2 roles:['admin'])
+- `/pending-deposits` → `PendingDeposits.js` (auth:2 roles:['admin'])
+- `/pending-withdrawals` → `PendingWithdrawals.js` (auth:2 roles:['admin'])
+- `/withdrawal-details` → `WithdrawalDetails.js` (auth:2 roles:['admin'])
+- `/payments` → `Payments.js` (auth:2 roles:['admin'])
+- `/payment-details` → `PaymentDetails.js` (auth:2 roles:['admin'])
+- `/payment-wallets` → `PaymentWallets.js` (auth:2 roles:['admin'])
+- `/payment-wallet-details` → `PaymentWalletDetails.js` (auth:2 roles:['admin'])
+- `/usd-payments` → `UsdPayments.js` (auth:2 roles:['admin'])
+- `/bank-accounts` → `BankAccounts.js` (auth:2 roles:['admin'])
+- `/bank-account-details` → `BankAccountDetails.js` (auth:2 roles:['admin'])
+- `/create-bank-account` → `BankAccountCreate.js` (auth:2 roles:['admin'])
+- `/office-locations` → `OfficeLocations.js` (auth:2 roles:['admin'])
+- `/office-location-details` → `OfficeLocationDetails.js` (auth:2 roles:['admin'])
+- `/create-office-location` → `OfficeLocationCreate.js` (auth:2 roles:['admin'])
+- `/platform-settings` → `PlatformSettings.js` (auth:2 roles:['admin'])
+- `/admin-plans` → `AdminPlans.js` (auth:2 roles:['admin'])
+- `/admin-plan-details` → `AdminPlanDetails.js` (auth:2 roles:['admin'])
+- `/options-settings` → `AdminOptionsSettings.js` (auth:2 roles:['admin'])
+- `/options-markets` → `AdminOptionsMarkets.js` (auth:2 roles:['admin'])
+- `/options-contracts` → `AdminOptionsContracts.js` (auth:2 roles:['admin'])
+- `/options-statement` → `AdminOptionsStatement.js` (auth:2 roles:['admin'])
+- `/admin-automations` → `AdminOptionsAutomations.js` (auth:2 roles:['admin'])
+- `/cfds-settings` → `AdminCfdsSettings.js` (auth:2 roles:['admin'])
+- `/cfds-markets` → `AdminCfdsMarkets.js` (auth:2 roles:['admin'])
+- `/cfds-positions` → `AdminCfdsPositions.js` (auth:2 roles:['admin'])
+- `/cfds-alters` → `AdminCfdsAlters.js` (auth:2 roles:['admin'])
+- `/mail-settings` → `MailSettings.js` (auth:2 roles:['admin'])
+- `/social-auth-keys` → `SocialAuthKeys.js` (auth:2 roles:['admin'])
+- `/finnhub-api-key` → `FinnhubApiKey.js` (auth:2 roles:['admin'])
+- `/twelve-data-api-key` → `TwelveDataApiKey.js` (auth:2 roles:['admin'])
+- `/paymento-api-key` → `PaymentoApiKey.js` (auth:2 roles:['admin'])
+- `/kyc-settings` → `KycSettings.js` (auth:2 roles:['admin'])
+- `/admins` → `Admins.js` (auth:2 roles:['admin'])
+- `/admin-details` → `AdminDetails.js` (auth:2 roles:['admin'])
+- `/create-admin` → `AdminCreate.js` (auth:2 roles:['admin'])
+- `/add-feature` → `AdminExtensions.js` (auth:2 roles:['admin'])
+- `/crm-settings` → `CrmSettings.js` (auth:2 roles:['admin'])
+- `/create-suggestion` → `SuggestionCreator.js` (auth:2 roles:['admin'])
+- `/crm-dashboard` → `CrmDashboard.js` (auth:2 roles:['admin'])
+
+## 2. User Page Context Catalog (`TradityExt.page.getCatalog()`)
+- `home` (**Dashboard Home**, `portfolio`): Main user overview displaying Central USD Wallet balance, deposit/KYC banners, Plans (Free/Basic/Premium/VIP), Highlights, and quick navigation.
+- `traderhub` (**Dashboard Home**, `portfolio`): Main user overview displaying Central USD Wallet balance and quick account actions.
+- `portfolio` (**Portfolio & Unified Wallet**, `portfolio`): Shows Central USD Wallet withdrawable balance, Automation Plan stake+profit, CFDs trade equity, Options balance, and recent transaction history.
+- `cfds` (**CFDs Hub (Legacy V1)**, `cfds`): Shows CFDs | Standard account card which launches the legacy v1 CFD trading terminal (CFDs are being phased out in later v2 updates).
+- `options` (**Options Hub**, `options`): Overview of Options trading balance, featured volatility/forex markets, and entry to the Options Terminal.
+- `free-plan` (**Free Plan**, `plans`): Free trading plan details supporting manual Options/CFD trading (automation bot is not included on Free).
+- `basic-plan` (**Basic Plan**, `plans`): Basic automated trading plan ($200 min funding, 30-day cycle, $100 bot max stake cap, 5%-15% estimated daily profit).
+- `premium-plan` (**Premium Plan**, `plans`): Premium automated trading plan ($3,000 min funding, 30-day cycle, $1,000 bot max stake cap, Auto risk thresholds, 8%-20% estimated daily profit).
+- `vip-plan` (**VIP Plan**, `plans`): VIP automated trading plan ($10,000 min funding, 30-day cycle, $5,000 bot max stake cap, Auto risk thresholds, 20%-30% estimated daily profit).
+- `deposit-usd` (**Deposit USD**, `deposit`): USD fiat deposit cashier supporting Bank Transfer (with receipt proof upload), Card, PayPal, UPI, Skrill, Neteller, AirTM, Jeton, Paystack, POL, and Vouchers.
+- `select-crypto` (**Select Cryptocurrency**, `deposit`): Choose among supported cryptocurrencies (USDT, USDC, BTC, ETH, LTC, SOL, TRX, BNB, DOGE, ADA, AVAX, POL) for deposit or withdrawal.
+- `select-network` (**Select Crypto Network**, `deposit`): Choose the blockchain network (e.g. TRC20, ERC20, BEP20) matching the selected coin for deposit or withdrawal.
+- `crypto-address` (**Crypto Deposit Address**, `deposit`): Displays QR/wallet address & Paymento instant checkout or Manual deposit proof upload form to credit Central USD Wallet.
+- `payment/callback` (**Payment Verification Callback**, `deposit`): Verifies external payment gateway return status (?payment_status=success|pending|failed) after checkout.
+- `withdraw-usd` (**Withdraw USD**, `withdraw`): Request USD withdrawal from the Central USD Wallet via Bank Transfer, Paystack, UPI, POL, Card, PayPal, Skrill, Neteller, AirTM, or Jeton (admin approval required).
+- `crypto-withdrawal` (**Withdraw Crypto**, `withdraw`): Request cryptocurrency payout from Central USD Wallet to a destination wallet address (admin approval required).
+- `transfer` (**Internal Funds Transfer**, `transfer`): Transfer funds between Central Wallet, Options Real, CFDs Standard, and Basic/Premium/VIP Plans (enforces active plan locks and min funding rules).
+- `transfer-successful` (**Transfer Confirmation**, `transfer`): Receipt page confirming completed internal wallet/account/plan transfer.
+- `kyc` (**Basic KYC Onboarding**, `kyc`): Guided 6-step Basic KYC wizard (Personal Details, Contact/Phone, optional POI, GPS or Manual POA, Account Opening Reason, Terms of Use).
+- `setup-complete` (**Onboarding Complete**, `kyc`): Confirms Basic KYC onboarding completion and unlocks full Profile Verification & Assessment sections.
+- `profile` (**Profile & Settings**, `account`): Account settings hub covering Personal Details, Home Address, Verification (POI/POA), Financial Assessment, Tax Info, Security (Passkeys, Password, Email, Phone), Language, and Support.
+- `personal-details` (**Personal Details**, `kyc`): View or update legal name, date of birth, birthplace, gender, and citizenship (locks automatically once POI is verified).
+- `home-address` (**Home Address**, `kyc`): View or update residential street, city, state, postal code, and country (locks automatically once POA is verified).
+- `additional-info` (**Additional Information**, `kyc`): Set or update account opening reason (Savings or Additional revenue).
+- `tax-info` (**Tax Information**, `kyc`): Submit tax residency country and TIN (or reason TIN is not available) when requested by compliance.
+- `financial-assessment` (**Financial Assessment**, `kyc`): 8-step regulatory suitability questionnaire covering employment, income, net worth, and funding sources.
+- `proof-of-identity` (**Proof of Identity (POI)**, `kyc`): Verify identity by selecting issuing country + ID type (Passport, Driver's Licence, or NIN Slip) and capturing ID + selfie via camera.
+- `proof-of-address` (**Proof of Address (POA)**, `kyc`): Verify residential address using device GPS location check (manual address entry is only available inside the /kyc onboarding flow).
+- `kyc-success` (**Verification Submitted**, `kyc`): Confirmation screen after submitting identity or address documents for compliance review.
+- `phone-number` (**Phone Number Settings**, `security`): View or update registered phone number on the account.
+- `passkeys` (**Passkeys & Biometrics**, `security`): Enable, manage, and remove WebAuthn/biometric passkeys (secured via email OTP) for fast passwordless login.
+- `two-factor-auth` (**Two-Factor Authentication**, `security`): 2FA settings screen (currently a coming-soon placeholder in v2; Passkeys and Email OTP are the active multi-factor options).
+- `change-mail` (**Change Email Address**, `security`): Sends a secure verification link and 6-digit OTP to update the account email address.
+- `change-password` (**Change Password**, `security`): Sends a secure verification link to set a new strong password (8+ chars, upper/lowercase, numbers).
+- `language` (**Language Preferences**, `account`): Switch the platform interface language.
+- `close-account` (**Close Account**, `account`): Request permanent account closure after settling open trades and withdrawing remaining funds.
+- `options-trade` (**Options Trading Terminal**, `options`): Live Rise/Fall options trading terminal with interactive charts, 20+ indicators, market selector (Volatility, Forex, Indices, Metals), Real/Demo/Plan account switcher, stake/duration controls, and Early Sell.
+- `automate` (**Options Automation Bot**, `automation`): Automated Rise/Fall options bot interface. Requires an active Basic/Premium/VIP plan and switching to the Plan account (PLN...) to configure Max Stake and Run/Pause/Stop.
+- `positions` (**Open Options Positions**, `options`): Mobile view listing active open options contracts, live P/L, and early sell actions.
+- `reports` (**Options Reports**, `options`): Full options reporting overlay with tabs for Open Positions (?tab=positions), Profit Table (?tab=profit), and Statement (?tab=statement).
+- `menu` (**Options Mobile Menu**, `options`): Mobile navigation menu in Options Trading providing quick access to Reports, Theme, Language, and Help Support.
+- `new` (**What's New in V2**, `portfolio`): Highlights new v2 capabilities: Unified Wallet, Simplified Transfers, New Design, Passkeys, and Mobile Experience.
+- `unified-wallet` (**Unified Central Wallet Info**, `portfolio`): Explains how the Central USD Wallet simplifies deposits and withdrawals across all services.
+- `simplified-transfers` (**Simplified Transfers Info**, `transfer`): Explains instant internal transfers between Wallet, Options, CFDs, and Automated Plans.
+- `new-look` (**New V2 Design Info**, `portfolio`): Overview of the redesigned v2 interface and navigation.
+- `passkeys-biometrics` (**Passkeys & Biometrics Info**, `security`): Explains passwordless biometric login using WebAuthn Passkeys.
+- `mobile-app` (**Mobile App & PWA Guide**, `portfolio`): Instructions for installing and using the mobile trading experience.
+- `login` (**Login (Email Step)**, `auth`): Enter email address or choose Google/Facebook/Apple social login to sign in.
+- `login-password` (**Login (Verification Step)**, `auth`): Enter password, or click 'Try another verification method' to sign in via Email One-Time Code (OTP) or Biometric Passkey.
+- `register` (**Register (Country Selection)**, `auth`): Step 1 of registration: choose country/region of residence before entering email.
+- `register-email` (**Register (Email Entry)**, `auth`): Step 2 of registration: enter email address or sign up via Social Login.
+- `verify` (**Email Verification Code (OTP)**, `auth`): Enter the 6-digit verification code sent to email for registration, OTP login, or email change.
+- `new-password` (**Set Account Password**, `auth`): Final registration step to create a strong password and activate the new account.
+- `change-cred-password` (**Confirm Password Reset**, `auth`): Complete tokenized password update initiated from Profile -> Change Password.
+- `change-cred-email` (**Confirm Email Change**, `auth`): Complete tokenized email address change initiated from Profile -> Change Email.
+- `trade` (**CFDs Terminal (Legacy V1)**, `cfds`): Legacy v1 CFD trading terminal (CFDs are being phased out in later versions of v2 in favor of Options & Automated Plans).
+- `new-kyc` (**KYC Verification (Legacy V1)**, `kyc`): Legacy verification wizard.
+- `bot-trading` (**Legacy Bot Trading**, `cfds`): Legacy v1 CFD bot screen (superseded by v2 Options Automation under /automate).
+
+## 3. `stateManager` Fetchers & State Access (`TradityExt.store`)
+Methods usable via `TradityExt.store.fetch(name, ...args)`: `fetchInitialData(mode = null)`, `fetchVisitorCountry(mode = null)`, `fetchTransData()`, `fetchBotTradesData()`, `fetchChartData()`, `fetchAllTradesData(mode = null)`, `fetchPendingTradesData(mode = null)`, `fetchOpenTradesData(mode = null)`, `fetchClosedTradesData(mode = null)`, `fetchPlansData(mode = null, force = false)`, `fetchTradeAccountsData(mode = null, force = false)`, `fetchPaymentWallets(mode = null, force = false)`, `fetchSystemData(force = false)`, `refreshUserData()`, `fetchCryptoDepositInfo(coin, network = '', usdAmount = 0)`, `fetchBankAccounts(mode = null)`, `fetchPaymentData(mode = null)`, `fetchProfileData(mode = null, force = false)`, `fetchActivityData(mode = null)`, `fetchAllUsers()`, `fetchUserStats()`, `fetchTradeStats()`, `fetchTradeStatsForPair()`, `fetchPairDetails()`, `fetchUserDetails()`, `fetchUserProfileDetails()`, `fetchAllAccounts()`, `fetchAccountDetails()`, `fetchAllTrades(mode = null)`, `fetchTradeDetails()`, `fetchAllAlterTrades()`, `fetchAlterTrade()`, `fetchAlterPairRealTrade()`, `fetchAlterPairDemoTrade()`, `fetchAlterAccountPairTrade()`, `fetchAccountTradeStats()`, `fetchAllBotTrades()`, `fetchBotTradeDetails()`, `fetchAllPendingDeposits()`, `fetchAllPendingWithdrawals()`, `fetchWithdrawalDetails()`, `fetchAllPayments()`, `fetchPaymentDetails()`, `fetchAllPaymentWallets(force = false)`, `fetchAdminUsdPayments(force = false)`, `fetchPaymentWalletDetails()`, `fetchAllBankAccounts()`, `fetchBankAccountDetails()`, `fetchAllOfficeLocations()`, `fetchOfficeLocationDetails()`, `fetchKycConfig()`, `fetchPlatformData(force = false)`, `fetchAdminPlans(force = false)`, `fetchSelectAdminPlan()`, `fetchAdminOptionsSettings(force = false)`, `fetchAdminOptionsMarkets(force = false)`, `fetchAdminOptionsContracts(filters = {})`, `fetchAdminOptionsStatement(filters = {})`, `fetchAdminOptionsAutomations(filters = {})`, `fetchAdminCfdsSettings(force = false)`, `fetchAdminCfdsMarkets(force = false)`, `fetchAdminCfdsPositions(filters = {})`, `fetchAdminCfdsAlters(filters = {})`, `fetchMailData()`, `fetchCrmSettingsData()`, `fetchCrmSuggestions()`, `fetchKeysData()`, `fetchAllAdmins()`, `fetchAdminDetails()`, `fetchPermissions()`, `fetchServerInfo()`
+
+## 4. WebSocket Real-Time Packet Types (`TradityExt.ws` / `ws:message`)
+`auth_error`, `auth_success`, `crm_activity_update`, `crm_ai_commentary`, `crm_chat_ended`, `crm_chat_read`, `crm_chat_typing`, `crm_chat_update`, `crm_escalation_alert`, `crm_subscribed`, `crm_user_status`, `in_app_notification`, `pong`, `trade_suggestion`, `user_chat_ack`, `user_chat_ended`, `user_chat_read`, `user_chat_typing`, `user_chat_update`
+
+## 5. Frontend API Helpers (`TradityExt.services.callApi(fnName, ...args)`)
+- `preLoginUser(data)`
+- `loginUser(data, action)`
+- `preRegister(data)`
+- `verifyRegister(data)`
+- `getVisitorCountry()`
+- `postRegister(data)`
+- `postUserLoginfromAdmin(id)`
+- `validateEmail(data)`
+- `validateOtp(data)`
+- `validatePass(data)`
+- `changeCredential(data, token)`
+- `getUserData()`
+- `getAllAccounts(filter = "all")`
+- `getAccount(id)`
+- `getAllUsers()`
+- `getUser(id)`
+- `getProfile(id)`
+- `getProfileData()`
+- `getOnlineStatus(id, action)`
+- `getActivityData()`
+- `getAllCrmActivities(userId = null)`
+- `getNotifications()`
+- `fetchInboxNotifications({ filter = "all", limit = 30, offset = 0 } = {})`
+- `fetchNotificationsCount()`
+- `postNotificationAction(action, payload = {})`
+- `getBotTrades()`
+- `getTradeAccounts()`
+- `postNotificationsStatus(data)`
+- `putTradeAccountSettings(data, options = {})`
+- `getTransactions()`
+- `getPayments()`
+- `getServerInfo()`
+- `startWebsocket(force = false)`
+- `getPaymentWallets()`
+- `getTrades(filter, updateAndReRender = false)`
+- `getPendingTrades()`
+- `getPairs()`
+- `getChartData(data)`
+- `manageServer(data, action)`
+- `manageServerForDemo(data, action)`
+- `updateProfile(data)`
+- `changePassword(data)`
+- `resetDemoBalance(data)`
+- `cryptoPaymentPost(data)`
+- `createWithdrawal(data)`
+- `postBotTrade(data, action = "start_pause")`
+- `postTradeAccount(data, action)`
+- `postAccountData(data, type)`
+- `uploadDoc(data)`
+- `postOpenTrade(data)`
+- `postCloseTrade(data)`
+- `postUpdateTrade(data)`
+- `postPendingTrade(data)`
+- `putPendingTrade(data, id)`
+- `postCloseTradeFromAdmin(data)`
+- `filterTradesByDate(data, type, fetchAll = false)`
+- `filterTransactionsByDate(data, fetchAll = false)`
+- `sendUpdateCredentials(type, useGlobalLoader = true)`
+- `postCreateRealAccount(data)`
+- `updateCredentials(data, token)`
+- `closeAccountData(data)`
+- `withdrawPost(data, method)`
+- `confirmPassword(data)`
+- `postDeposit(data)`
+- `upiPaymentPost(data)`
+- `paypalPaymentPost(data)`
+- `bankPaymentPost(data)`
+- `coinpaymentsPost(data)`
+- `flutterwavePost(data)`
+- `getBankAccounts()`
+- `faucetWithdrawPost(data)`
+- `getAllTrades(data = {})`
+- `getAllBotTrades(data = {})`
+- `getAllAlterTrades()`
+- `getAlterTrade(ref)`
+- `getAlterPairTrade(data)`
+- `getAlterAccountPairTrade(account)`
+- `getAccountTradeStats(account)`
+- `getTrade(id)`
+- `getBotTradeWithId(id)`
+- `updateOnlineStatus(data)`
+- `sendHeartbeat(data)`
+- `getOnlineActivityStatus()`
+- `getAllAccountsOnlineStatus()`
+- `markAccountOffline()`
+- `sendOfflineBeacon(data)`
+- `getPair(id)`
+- `getUserTotalSpent(id)`
+- `getKycConfig()`
+- `getPlatformData()`
+- `getMailData()`
+- `getKeys()`
+- `getAllPayments()`
+- `getSelectPayment(id)`
+- `getAllPendingDeposits()`
+- `getAllPendingWithdrawals()`
+- `getSelectPendingWithdrawal(id)`
+- `getAllPaymentWallets()`
+- `getAllBankAccounts()`
+- `getSelectPaymentWallet(id)`
+- `getSelectBankAccount(id)`
+- `getAllOfficeLocations()`
+- `getSelectOfficeLocation(id)`
+- `getUserStats()`
+- `getTradeStats(filter)`
+- `getStatsForPair(filter)`
+- `deleteAccount(id)`
+- `deleteUser(id)`
+- `deletePayment(id)`
+- `deleteOrder(id)`
+- `deleteAlterTrade(id, mode, accType = null)`
+- `updateWithdrawalStatus(id, action)`
+- `deleteInvestment(id)`
+- `putProfileUpdate(data, type = "mainuser", action = "profile",)`
+- `postMailUser(data)`
+- `putAccountUpdate(data)`
+- `putPairUpdate(data)`
+- `putPaymentStatus(data, action)`
+- `putKycConfig(data)`
+- `putPlatformData(data)`
+- `putMailData(data)`
+- `putKeyData(data, key)`
+- `postAlterTrade(data, mode)`
+- `postPaymentWallet(data)`
+- `putPaymentWallet(dataOrId, maybeData = null)`
+- `getAdminUsdPayments()`
+- `putAdminUsdPayment(methodId, data = {})`
+- `deleteSelectPaymentWallet(id)`
+- `postBankAccount(data)`
+- `putBankAccount(data)`
+- `deleteSelectBankAccount(id)`
+- `postOfficeLocation(data)`
+- `putOfficeLocation(data)`
+- `deleteSelectOfficeLocation(id)`
+- `putPasswordUpdate(data)`
+- `getAllAdmins()`
+- `getSelectAdmin(id)`
+- `putAdmin(data)`
+- `putBalance(data, type)`
+- `deleteSelectAdmin(id)`
+- `postAdmin(data)`
+- `postAddUser(data)`
+- `postAddUsersCsv(data)`
+- `searchAllUsers(email)`
+- `searchAllOrders(order_ref)`
+- `searchAllTrades(order_ref)`
+- `searchAllPayments(tx_ref)`
+- `searchUserOrders(term)`
+- `searchUserPayments(term)`
+- `getPermissions()`
+- `logClientError(data)`
+- `getSocialAuthKeys()`
+- `loginWithSocial(data)`
+- `getCrmSuggestions()`
+- `postCrmSuggestion(suggestionId)`
+- `dismissCrmSuggestion(suggestionId)`
+- `createCrmSuggestion(data, btn = null)`
+- `enrichSuggestionWithAI(data, btn = null)`
+- `cancelCrmSuggestion(suggestionId)`
+- `getCrmSettings()`
+- `updateCrmSettings(data, btn = null)`
+- `getChatPersonas()`
+- `getBackendAssetUrl(relativePath)`
+- `saveChatPersona(name, role, isDefault = false, avatarData = null)`
+- `updateChatPersona(id, name, role, isDefault = false, avatarData = null, removeAvatar = false)`
+- `deleteChatPersona(id)`
+- `getChatHistory(userId, personaId, options = {})`
+- `getActiveChatSession()`
+- `closeUserChatSession(sessionId = 0)`
+- `adminJoinChatSession(payload)`
+- `adminEndChatSession(payload)`
+- `getAdminChatEscalations()`
+- `resolveAdminChatEscalation(escalationId)`
+- `getAdminUserNotes(userId)`
+- `addAdminUserNote(userId, note)`
+- `deleteAdminUserNote(id)`
+- `linkGuestChatToUser(guestToken)`
+- `guestChatInit(guestToken = null, pageContext = 'Login')`
+- `guestChatSaveDetails(guestToken, name, email)`
+- `guestChatSend(payload)`
+- `guestChatClose(guestToken)`
+- `getChatUnreadCount()`
+- `getAdminChatConversations(limit = 50)`
+- `getAdminChatFeedback(userId)`
+- `sendChatMessageRest(payload)`
+- `markChatReadRest(userId, personaId)`
+- `submitChatFeedback(personaId, rating, comment = '')`
+- `getAiCopilot(userId, personaId, latestPage = 'Dashboard Home', latestAction = 'None', latestDetails = null, signal = null)`
+- `initiatePayment(data)`
+- `confirmPayment(method, data)`
+- `getPasskeyLoginOptions(email = '')`
+- `verifyPasskeyLogin(payload)`
+- `sendPasskeyOtp()`
+- `verifyPasskeyOtp(otp)`
+- `getPasskeyRegisterOptions(passkeySetupToken)`
+- `verifyPasskeyRegistration(payload)`
+- `getUserPasskeys()`
+- `deleteUserPasskey(id)`
+- `updateProfileSection(type, payload)`
+- `submitBasicKyc(payload)`
+- `submitPoiVerification(payload)`
+- `submitPoaVerification(payload)`
+- `updateUserVerificationStatus(userId, payload)`
+- `toggleUserTaxInfoRequest(userId, required)`
+- `getCryptoDepositInfo(coin, network = "", usdAmount = 0)`
+- `getPaymentoAdminInfo()`
+- `testPaymentoConnection()`
+- `syncPaymentoWebhook()`
+- `showKycAlertWarning(responseData, fallback = "Please complete KYC verification before continuing.")`
+- `transferFundsPost(payload)`
+- `getPlans()`
+- `getAdminPlans()`
+- `getSelectAdminPlan(id)`
+- `putAdminPlan(id, payload)`
+- `getOptionsStatement(account = "", filters = {})`
+- `switchOptionsAccount(type, opts = {})`
+- `resetServiceDemoBalance(service = "options")`
+- `getOptionsMarkets()`
+- `getOptionsHistory(symbol, interval = "1m", count = 500)`
+- `getOptionsPositions(filters = {})`
+- `postOptionsBuy(payload)`
+- `postOptionsSell(contractId)`
+- `getOptionsAutomationStatus()`
+- `startOptionsAutomation(maxStake = null)`
+- `pauseOptionsAutomation()`
+- `resumeOptionsAutomation()`
+- `stopOptionsAutomation()`
+- `getAdminOptionsSettings()`
+- `putAdminOptionsSettings(payload)`
+- `getAdminOptionsMarkets(id = null)`
+- `postAdminOptionsMarket(payload)`
+- `putAdminOptionsMarket(id, payload)`
+- `deleteAdminOptionsMarket(id)`
+- `getAdminOptionsContracts(filters = {})`
+- `getAdminOptionsContractDetail(contractId)`
+- `postAdminOptionsContractAction(payload)`
+- `getAdminOptionsStatement(filters = {})`
+- `getAdminOptionsAutomations(filters = {})`
+- `postAdminOptionsAutomationAction(payload)`
+- `getCloseAccountStatus()`
+- `sendCloseAccountOtp()`
+- `verifyCloseAccountOtp(otp)`
+- `closeUserAccount({ close_account_token, reasons = [] })`
+- `getCfdsMarkets()`
+- `getCfdsHistory(symbol, interval = "1m", count = 500, account = null)`
+- `getCfdsPositions(filters = {})`
+- `postCfdsOrder(payload)`
+- `postCfdsClose(payload)`
+- `putCfdsModify(payload)`
+- `postCfdsCancel(positionId, account = null)`
+- `switchCfdsAccount(type, opts = {})`
+- `getAdminCfdsSettings()`
+- `putAdminCfdsSettings(payload)`
+- `getAdminCfdsMarkets(id = null)`
+- `postAdminCfdsMarket(payload)`
+- `putAdminCfdsMarket(id, payload)`
+- `deleteAdminCfdsMarket(id)`
+- `getAdminCfdsPositions(filters = {})`
+- `getAdminCfdsPositionDetail(positionId)`
+- `postAdminCfdsPositionAction(action, payload)`
+- `getAdminCfdsAlters(filters = {})`
+- `postAdminCfdsAlter(payload)`
+- `putAdminCfdsAlterAction(alterId, action, payload = {})`
+- `getAdminExtensions()`
+- `getAdminExtension(id)`
+- `generateAiExtension(payload)`
+- `saveAdminExtension(payload)`
+- `toggleAdminExtension(id, enabled)`
+- `rollbackAdminExtension(id, version)`
+- `deleteAdminExtension(id)`
+
+## 6. Key Frontend DOM Selectors (`data-testid` & `#id` by Area)
+### User Home & Portfolio
+- `data-testid`: `options-tab-real`, `options-tab-demo`, `options-desk-eye-container`, `options-balance-skeleton`, `options-balance-loaded`, `options-balance-refresh-skeleton`, `options-text-balance`, `options-btn-refresh`, `options-text-balance-updated`, `options-actions-container`, `cfd-btn-leverage`, `options-btn-trade`, `options-btn-transfer`, `options-btn-reset-balance`, `options-btn-toggle-balance`, `search-trigger-icon`, `options-tab-mobile-real`, `options-tab-mobile-demo`, `options-mobile-ghost-spacer`, `notifications-bell-placeholder`, `notifications-btn-inbox`, `options-mobile-btn-toggle-balance`, `cfd-text-my-account-balance-standard`, `options-body-skeleton`, `options-body-content`, `cfds-skeleton-view`, `cfds-loaded-view`, `cfd-section-featured`, `cfd-featured-stack-carousel`, `cfd-featured-stack-carousel-track`, `cfd-featured-card-gold`, `cfd-featured-hero-gold`, `account-icon-cfd-gold`, `cfd-btn-activate-gold`, `cfd-featured-stack-card-gold`, `cfd-featured-stack-card-tradingview`, `cfd-featured-card-tradingview`, `cfd-featured-hero-tradingview`, `cfd-btn-connect-tradingview`, `cfd-featured-carousel-dots`, `cfd-featured-carousel-dot-0`, `cfd-featured-carousel-dot-1`, `cfd-section-my-accounts`, `cfd-btn-my-accounts-scroll-left`, `cfd-btn-my-accounts-scroll-right`
+- `#id`: `#set-leverage-title`, `#cfd-leverage-select`, `#cfd-leverage-helper`, `#cfd-leverage-helper-msg`, `#cfd-leverage-update-btn`, `#home-ad-banner-container`, `#ad-banner-track`, `#ad-banner-slide-0`, `#ad-banner-slide-1`, `#spacex-rocket-gif`, `#spacex-png-logo`, `#ad-banner-dots`, `#novu-ui-dnnrijswkrhgseun`, `#novu-ui-emvaedrwdgeiahif`, `#mobile-header-active-plan-btn`, `#mobile-header-no-plan-btn`, `#desk-nav-active-plan-btn`, `#desk-nav-no-plan-btn`, `#sidebar-link-profile`, `#choose-plan-title`, `#back-btn`, `#vip-growth-canvas`, `#plan-transfer-title`, `#portfolio-tabs-nav`, `#portfolio-tab-indicator`, `#deposit-options-pinned-grid`, `#portfolio-deposit-sheet-title`, `#payment-prompt-pinned-grid`, `#portfolio-recent-tx-content-area`, `#app-link`, `#cred-status-text`, `#resend-cred-btn`, `#close-account-step-container`, `#close-account-btn`, `#keep-account-btn`
+
+### Deposit, Withdraw & Transfer
+- `data-testid`: `deposit-crypto-currency-btn-back`, `deposit-crypto-currency-btn-livechat`, `deposit-crypto-currency-title`, `deposit-crypto-currency-min-deposit-banner`, `deposit-crypto-currency-min-deposit-text`, `deposit-crypto-currency-btn-done`, `deposit-usd-cashier-root`, `deposit-usd-btn-ask-andy`, `deposit-usd-btn-ask-andy-img`, `deposit-usd-btn-close`, `deposit-usd-iframe`, `deposit-usd-loader-initial`, `withdraw-crypto-btn-back`, `withdraw-crypto-btn-livechat`, `withdraw-usd-btn-ask-andy`, `withdraw-usd-btn-ask-andy-img`, `transfer-review-sheet`, `transfer-confirm-grip`, `transfer-confirm-text-title`, `transfer-confirm-btn-close`, `transfer-confirm-from`, `transfer-confirm-to`, `transfer-confirm-amount`, `transfer-confirm-receive`, `transfer-confirm-btn`, `v1-migration-notice-banner-show_v1_transfer_notice`, `v1-migration-notice-btn-see-what-changed-show_v1_transfer_notice`, `v1-migration-notice-btn-dismiss-show_v1_transfer_notice`, `currency-icon-currencies-usd`, `transfer-option-check`, `transfer-content-ready`, `landscape-page-header`, `landscape-page-header-chrome`, `landscape-page-header-start`, `transfer-btn-close`, `transfer-from-wrapper`, `transfer-banner-no-funds`, `transfer-btn-no-funds-deposit`, `transfer-btn-no-funds-cta`, `transfer-icon-banner-chevron`, `transfer-btn-account-from`, `transfer-from-selected`, `transfer-btn-swap`, `transfer-to-wrapper`, `transfer-btn-select-to`
+- `#id`: `#crypto-go-back-btn`, `#crypto-usd-amount`, `#crypto-converted-preview`, `#paymento-submit-btn`, `#crypto-qr-box`, `#manual-deposit-address`, `#copy-address-btn`, `#crypto-proof-label`, `#crypto-proof-input`, `#crypto-proof-preview-wrap`, `#crypto-proof-img`, `#crypto-proof-name`, `#crypto-proof-clear`, `#manual-crypto-submit-btn`, `#deposit-header-spacer`, `#deposit-step-back-btn`, `#deposit-page-title`, `#deposit-iframe-wrap`, `#cashier-external-helper`, `#cashier-open-external-tab`, `#deposit-usd-loader`, `#deposit-native-step`, `#bank-account-select`, `#copy-bank-acc-btn`, `#usd-deposit-amount`, `#usd-method-email`, `#usd-method-upi`, `#bank-proof-input`, `#bank-proof-preview-wrap`, `#bank-proof-img`, `#bank-proof-name`, `#bank-proof-clear`, `#usd-deposit-continue-btn`, `#copy-pol-addr`, `#pol-tx-hash`
+
+### KYC Onboarding
+- `data-testid`: `country-picker-desktop-search`, `country-picker-trigger`, `onboarding-input-phone-national`, `onboarding-progress-track`, `onboarding-progress-fill`, `onboarding-text-step-count`, `onboarding-btn-back`, `onboarding-btn-livechat`, `onboarding-btn-livechat-img`, `onboarding-btn-livechat-tooltip`, `onboarding-btn-close`, `onboarding-text-account-reason-title`, `onboarding-account-reason-options`, `onboarding-sticky-personal-details`, `onboarding-btn-personal-details-next`, `onboarding-terms-title`, `onboarding-terms-section-jurisdiction`, `onboarding-terms-text-jurisdiction`, `onboarding-terms-section-risk`, `onboarding-terms-text-risk`, `onboarding-sticky-terms`, `onboarding-btn-terms-accept`, `onboarding-btn-verify-later-bottom`
+- `#id`: `#proof-of-address-iframe`, `#proof-of-identity-iframe`, `#accept-btn`, `#do-later-btn`
+
+### CFDs Web Trader
+- `data-testid`: `dt_themed_scrollbars`, `dt_overlay`, `dt_sidebar_language`, `dt_sidebar_settings`, `dt_sidebar`, `dt_sidebar_home`, `dt_sidebar_utility`, `dt_sidebar_help`, `dt_sidebar_theme`, `dt_sidebar_logout`, `dt-actionsheet-overlay`, `dt-actionsheet-handle-bar`, `action-sheet-header`, `dt_icon`, `dt_network_status`, `dt_popover_wrapper`, `dt_network_status_element`, `dt_fullscreen_toggle`, `dt_contract_card`, `dt_span`, `dt_contract_card_pending`, `square-skeleton`, `dt_market_sparkline`, `dt-categories-container`, `dt_stake_input_desktop`, `dt_duration_ticks_input_desktop`, `dt_duration_end_date_input`, `dt_duration_end_time_input`, `dt_video_preview`, `dt_video_preview_thumbnail`, `button-loader`, `dt_account_item_real`, `dt_account_item_plan`, `dt_account_item_demo`, `dt_market_tab`, `dt_market_tab_chevron`, `dt_market_tabs_list`, `dt_market_tabs`, `dt_allow_equals_wrapper`, `dt-actionsheet-header-close-action`, `dt-actionsheet-header-save-action`, `dt_menu_language_drawer`, `dt_menu_language_close`, `dt_menu_show_on_chart_drawer`, `dt_menu_show_on_chart_close`
+- `#id`: `#app_contents`, `#smartcharts-quill-portal-trade`, `#interval-switch-overlay`, `#interval-switch-cancel`, `#interval-switch-continue`, `#quill-guide-overlay`, `#quill-close-btn`, `#quill-footer-btn`, `#flyout-language-title`, `#flyout-language-close-btn`, `#options-trade-language-selector`, `#flyout-settings-title`, `#flyout-settings-close-btn`, `#traditiChartContainer`, `#traditiChartCanvas`, `#traditiChartOhlcBar`, `#cfd-ohlc-o`, `#cfd-ohlc-h`, `#cfd-ohlc-l`, `#cfd-ohlc-c`, `#cfd-ohlc-chg`, `#traditiChartIndicatorsOverlay`, `#traditiChartDrawingsOverlay`, `#traditiChartPositionsOverlay`, `#sc-dtb-thickness-btn`, `#sc-dtb-thickness-label`, `#sc-dtb-thickness-popover`, `#sc-dtb-color-swatch`, `#sc-dtb-color-popover`, `#sc-dtb-delete-btn`, `#sc-config-btn-reset`, `#sc-config-btn-apply`, `#mobile_chart_maximize`, `#chart-type-selection-tiles`, `#sc-area-settings-container`
+
+### Options Web Trader
+- `data-testid`: `dt_overlay`, `dt_themed_scrollbars`, `dt_sidebar_positions`, `dt_sidebar_language`, `dt_sidebar`, `dt_sidebar_home`, `dt_sidebar_reports`, `dt_sidebar_utility`, `dt_sidebar_help`, `dt_sidebar_theme`, `dt_sidebar_logout`, `dt-actionsheet-overlay`, `dt-actionsheet-handle-bar`, `action-sheet-header`, `dt_contract_card`, `dt_span`, `dt_contract_card_pending`, `square-skeleton`, `dt_icon`, `dt_network_status`, `dt_popover_wrapper`, `dt_network_status_element`, `dt_fullscreen_toggle`, `dt_market_sparkline`, `dt-categories-container`, `dt_allow_equals_wrapper`, `dt_stake_input_desktop`, `dt_duration_ticks_input_desktop`, `dt_duration_end_date_input`, `dt_duration_end_time_input`, `dt_video_preview`, `dt_video_preview_thumbnail`, `button-loader`, `dt_purchase_button_wrapper`, `dt_account_item_real`, `dt_account_item_plan`, `dt_account_item_demo`, `dt_market_tab`, `dt_market_tab_chevron`, `dt_market_tabs_list`, `dt_market_tabs`, `dt-actionsheet-header-close-action`, `dt-actionsheet-header-save-action`, `dt_menu_language_drawer`, `dt_menu_language_close`
+- `#id`: `#smartcharts-quill-portal-trade`, `#interval-switch-overlay`, `#interval-switch-cancel`, `#interval-switch-continue`, `#quill-guide-overlay`, `#quill-close-btn`, `#quill-footer-btn`, `#flyout-language-title`, `#flyout-language-close-btn`, `#options-trade-language-selector`, `#app_contents`, `#sidebar-positions-badge`, `#traditiChartContainer`, `#traditiChartCanvas`, `#traditiChartIndicatorsOverlay`, `#traditiChartDrawingsOverlay`, `#sc-dtb-thickness-btn`, `#sc-dtb-thickness-label`, `#sc-dtb-thickness-popover`, `#sc-dtb-color-swatch`, `#sc-dtb-color-popover`, `#sc-dtb-delete-btn`, `#sc-config-btn-reset`, `#sc-config-btn-apply`, `#mobile_chart_maximize`, `#chart-type-selection-tiles`, `#sc-area-settings-container`, `#sc-area-settings-trigger`, `#sc-area-style-panel`, `#area-fill-options`, `#sc-area-preview-grad`, `#area-color-options`, `#area-thickness-options`, `#chart-interval-chips`, `#chart-type-modal-overlay`
+
+### Auth (Login & Register)
+- `data-testid`: `enter-password-heading`, `enter-password-form`, `enter-password-input-password`, `enter-password-btn-submit`, `login-form`, `login-input-identifier`, `login-select-phone-country`, `country-picker-trigger`, `login-btn-submit`, `auth-layout-top-bar`, `auth-btn-back`, `auth-link-deriv-logo-mobile`, `auth-language-btn`, `auth-btn-live-chat`, `auth-btn-live-chat-img`, `auth-btn-live-chat-tooltip`, `language-switcher-desktop-panel`, `language-switcher-desktop-grid`, `language-switcher-mobile-sheet`, `language-switcher-mobile-search-field`, `language-switcher-mobile-input-search`, `language-switcher-mobile-list`, `login-link-signup`, `verification-method-sheet`, `verification-method-sheet-btn-close`, `method-get-otp`, `method-enter-password`, `method-passkey`, `signup-text-terms`, `signup-link-terms`, `signup-link-privacy`, `social-btn-google`, `social-btn-google-icon`, `social-btn-facebook`, `social-btn-facebook-icon`, `social-btn-apple`, `social-btn-apple-icon`, `signup-email-heading-title`, `signup-email-text-subtitle`, `enter-password-text-email`, `enter-password-input-username-hidden`, `enter-password-btn-try-another-method`, `signup-form-country`, `signup-form`, `signup-input-identifier`
+- `#id`: `#new-email-form`, `#loader-area`, `#new-password-form`, `#auth-left-pane-carousel`, `#left-pane-slide-title`, `#login-form`, `#login-email-identifier-textfield`, `#Backbutton2`, `#auth-language-btn`, `#auth-language-btn-code`, `#language-switcher-popover`, `#language-switcher-mobile-modal`, `#language-switcher-mobile-backdrop`, `#language-switcher-mobile-drag-handle`, `#language-switcher-mobile-input-search`, `#language-switcher-mobile-list`, `#verification-method-sheet-btn-close`, `#loader-area-modal`, `#method-get-otp`, `#method-enter-password`, `#method-passkey`, `#or-separator`, `#social-logins-container`, `#social-btn-google`, `#e5549db6a`, `#social-btn-facebook`, `#fc8c6b8ca`, `#social-btn-apple`, `#e5bc9906a`, `#try-other-methods`, `#register-form`
+
+### Support Chat Widget
+- `#id`: `#crm-support-typing-indicator`, `#ep-icon-arrow-down`, `#ep-icon-attach`, `#ep-icon-chevron-down`, `#ep-icon-close`, `#ep-icon-send`, `#ep-icon-settings`, `#ep-icon-user`, `#ep-icon-thumbs-down`, `#ep-icon-thumbs-up`, `#crm-support-unread-badge`, `#erd_scroll_detection_scrollbar_style`, `#crm-andy-extra-styles`, `#app`, `#crm-support-window-target`, `#crm-guest-name-input`, `#crm-guest-email-input`, `#crm-guest-details-submit`, `#crm-guest-welcome-title`, `#crm-guest-login-link`, `#crm-guest-initial-form-trigger`, `#crm-guest-initial-form-chevron`, `#crm-guest-initial-form-wrap`, `#crm-support-chat-tags`, `#crm-guest-options-btn`, `#crm-guest-options-list`, `#crm-guest-active-form-trigger`, `#crm-guest-options-login-link`, `#crm-guest-active-form-chevron`, `#crm-guest-active-form-wrap`, `#crm-support-call-trigger-btn`, `#minimize-button`, `#crm-support-agent-avatar`, `#crm-support-agent-name`, `#crm-support-chat-scroll-body`
+
+### Admin Panel
+- `data-testid`: `form-footer-container`
+- `#id`: `#admin-crm-escalation-banner-slot`, `#admin-crm-persona-message-banner-slot`, `#admin-add-feature-btn`, `#admin-crm-escalation-alert-card`, `#admin-crm-persona-message-alert-card`, `#crm-empty-state`, `#crm-dashboard-container`, `#crm-header-bar`, `#crm-btn-fullscreen-mode`, `#crm-workspace-row`, `#crm-live-monitor-col`, `#crm-monitor-status-label`, `#crm-pip-toggle-switch`, `#crm-user-filter-select`, `#crm-btn-clear-feed`, `#crm-activity-table-body`, `#crm-chat-panel-container`, `#edit-crm-settings-form`, `#create-suggestion-form`, `#ai-preview-box`, `#admin-home-nav`, `#lists-area-nav`, `#crm-area-nav`, `#settings-area-nav`, `#admin-profile-area-nav`, `#online-status-wrapper`, `#account-last-activity`, `#account-balance-data`, `#account-stats-section`, `#pair-title`, `#manage-bal`, `#new-bal-div`, `#edit-admin-form`, `#admin-add-btn`, `#cfd-alt-count-chip`
