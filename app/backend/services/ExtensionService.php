@@ -239,7 +239,8 @@ CRITICAL backend_php RULE:
 - NEVER write `if (!isset(\$extContext)) { Response::error(...); }` or call `exit`, `die`, `http_response_code()`, or `Response::*()` at top level or outside `if (isset(\$extContext)) { ... }`. Doing so breaks every API route on the site!
 
 CRITICAL UI DISCOVERABILITY RULE:
-- Whenever creating a feature with UI, make it immediately reachable: for admin features, register a page via `TradityExt.registerRoute('<slug>', handler, { title, requireAuth: true, roles: ['admin', 'superadmin'] })` AND add a sidebar entry via `TradityExt.nav.addAdminMenuItem({ id, label, href: 'ext/<slug>', iconHtml })`, or inject directly into the target page (`view:mounted` / `registerSlot` / `ui.observeDom`).
+- Whenever creating a feature with UI, make it immediately reachable: for admin features, register a page via `TradityExt.registerRoute('<slug>', handler, { title, requireAuth: true, roles: ['admin', 'superadmin'] })` AND add a sidebar entry via `TradityExt.nav.addAdminMenuItem({ id, label, href: 'ext/<slug>', iconHtml })`.
+- When injecting UI into existing user/trader/admin pages (like `cfds`, `portfolio`, `cfds-trade`, `transfer`), ALWAYS prefer `TradityExt.ui.mountOnPage('<slug>', { id: 'ext-...', target: 'main', className: 'mt-6', render: (el, ctx) => { ... } })` over raw `setTimeout` + `appendChild`, because `mountOnPage` automatically survives hard page reloads and skeleton-to-loaded DOM swaps.
 - Always explain in `notes` exactly where the owner should click or navigate to use the feature.
 
 Always return a single valid JSON object matching the schema in the guide (keys: name, slug, description, frontend_js, style_css, backend_php, notes) with no markdown fences or text outside the JSON.
@@ -727,16 +728,43 @@ PROMPT;
                 $zip->addFromString('backend.php', $backendPhp);
             }
 
+            $zip->addFromString('AI_CONTEXT/LLM_EXTENSION_GUIDE.md', self::loadLlmGuide());
+            $docsDir = self::findLlmDocsDir();
+            if ($docsDir) {
+                $docFiles = [
+                    'DB_SCHEMA.md',
+                    'BACKEND_SERVICES.md',
+                    'API_ENDPOINTS.md',
+                    'FRONTEND_MAP.md',
+                    'UI_DESIGN_SYSTEM.md',
+                ];
+                foreach ($docFiles as $docFile) {
+                    $docPath = $docsDir . DIRECTORY_SEPARATOR . $docFile;
+                    if (is_file($docPath)) {
+                        $docContent = @file_get_contents($docPath);
+                        if (is_string($docContent) && trim($docContent) !== '') {
+                            $zip->addFromString('AI_CONTEXT/docs/' . $docFile, $docContent);
+                        }
+                    }
+                }
+            }
+
             $readme = "Traditi Extension Package\r\n"
                 . "=========================\r\n"
                 . "Name: {$manifest['name']}\r\n"
                 . "Slug: {$manifest['slug']}\r\n"
                 . "Version: v{$manifest['version']}\r\n"
                 . "Description: {$manifest['description']}\r\n\r\n"
-                . "How to install:\r\n"
+                . "How to Install / Update:\r\n"
                 . "1. Open Admin -> Add Feature & Extensions.\r\n"
                 . "2. Click 'Import Extension' and upload this .zip file.\r\n"
-                . "3. Click 'Import as Draft' or 'Import & Activate'.\r\n";
+                . "3. Check 'Overwrite existing extension' if updating an existing extension.\r\n"
+                . "4. Click 'Import as Draft' or 'Import & Activate'.\r\n\r\n"
+                . "Improving with an External AI (Claude, ChatGPT, Cursor, etc.):\r\n"
+                . "1. Read AI_CONTEXT/LLM_EXTENSION_GUIDE.md and AI_CONTEXT/docs/*.md first.\r\n"
+                . "2. Edit frontend.js, style.css, and/or backend.php following the SDK and rules.\r\n"
+                . "3. Keep manifest.json intact (AI_CONTEXT/ is safe to keep or omit when re-zipping).\r\n"
+                . "4. Re-zip and import back via Admin -> Add Feature -> Import Extension.\r\n";
             $zip->addFromString('README.txt', $readme);
             $zip->close();
 

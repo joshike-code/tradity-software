@@ -40,11 +40,24 @@ TradityExt.on('crm:chat', (msg) => { ... });
 TradityExt.once('extensions:loaded', ({ count }) => { ... });
 TradityExt.off('route:change', handler);
 
-// 2. Filters (transform data before core actions execute)
+// 2. Filters (transform UI display or data before core actions execute)
 TradityExt.addFilter('chat:before_send', (payload) => {
   // Modify payload.text or return { ...payload, cancel: true } to block sending
   return payload;
 }, 10);
+
+// Transfer UI display-only & validation filters (backend still enforces real balance/hook limits)
+// - 'transfer:account_display': (disp, { slot, account, from, to, isSwapped }) => ({ ...disp, displayBalance, subtext, badge, maxTransferable })
+// - 'transfer:validate_amount': (res, { fromAccount, toAccount }) => ({ ...res, valid, message, tone }) // tone: 'error' | 'warning' | 'info' | 'success'
+// - 'transfer:confirm_display': (view, { from, to, amount, receiveAmount, currency }) => ({ ...view, fromLabel, toLabel, displayAmount, displayReceive, extraRows, note })
+// - 'transfer:success_display': (view, { amount, currency, accountType }) => ({ ...view, title, displayAmount, message, extraNote })
+// Call TradityExt.emit('transfer:refresh_ui') after async extension fetches to re-render Transfer balances/badges live.
+//
+// Portfolio Transactions slide-in filters (display/data altering):
+// - 'portfolio:transactions_list': (txList, { raw }) => modifiedOrExtendedTxArray
+// - 'portfolio:transaction_item_display': (item, { tx }) => ({ ...item, title, date, displayAmount, isCredit, status, subtitle, badge, hidden })
+// - 'portfolio:transaction_detail_display': (detail, { tx }) => ({ ...detail, title, displayAmount, isCredit, status, reference, account, method, assetNetwork, date, extraRows, note })
+// Call TradityExt.emit('portfolio:transactions_refresh') to re-render the Portfolio transactions list live.
 
 // 3. State, Query & Navigation
 const state = TradityExt.getState(); // { auth, role, permissions, user, wallet, platformName, theme, language, cfdsEnabled, optionsEnabled, route }
@@ -84,7 +97,7 @@ TradityExt.isSafeMode();
     }
   });
   ```
-- **`TradityExt.ui`:** `modal({ title, body, confirmText, cancelText, onConfirm, onCancel, onClose, variant })` (automatically uses `DashboardModal` on User Dashboard/Auth/KYC, `QuillDesktop` / `Quill` on CFDs & Options Web Trader, and `ModalDialogue` on Admin Panel; optional `variant`: `'dashboard' | 'trader-desktop' | 'trader-mobile' | 'admin'`), `closeModals()`, `startLoader()`, `stopLoader()`, `observeDom(selector, cb, { once, root })` (returns `disconnect()`).
+- **`TradityExt.ui`:** `modal({ title, body, confirmText, cancelText, onConfirm, onCancel, onClose, variant })` (automatically uses `DashboardModal` on User Dashboard/Auth/KYC, `QuillDesktop` / `Quill` on CFDs & Options Web Trader, and `ModalDialogue` on Admin Panel; optional `variant`: `'dashboard' | 'trader-desktop' | 'trader-mobile' | 'admin'`), `closeModals()`, `startLoader()`, `stopLoader()`, `observeDom(selector, cb, { once, root })` (returns `disconnect()`), `mountOnPage(slugs, { id, target, fallbackTarget, position, tag, className, render, onUnmount })` (recommended for injecting UI into existing SPA pages — survives hard reloads and skeleton-to-loaded re-renders automatically, and removes on navigation away).
 - **`TradityExt.theme`:** `get()` (`{ mode, name, main, light, dark }`), `setCssVar('--name', value)`, `setColors({ main, light, dark })`.
 - **`TradityExt.i18n`:** `t(key, fallback)`, `getLanguage()`.
 - **`TradityExt.ws`:** `getStatus()`, `onMessage(cb)`, `onStatusChange(cb)`, `send(payload)`, `subscribeCrm(userId = 'all')`, `sendUserActivity(page, action, details)` (V2 real-time CRM WebSocket stream), `sendUserStatus(status)` (`'online' | 'away' | 'offline'`, with `OnlineActivityService.php` remaining as the HTTP presence fallback).
@@ -106,9 +119,20 @@ For exact table/column names, backend service signatures, REST API endpoints, fr
 
 ### Safe Frontend Practices
 - Always scope DOM queries and injected element IDs/classes with a unique prefix (e.g., `ext-my-slug-*`).
-- Check if an element already exists before appending it (`if (document.getElementById('ext-my-id')) return;`), because `route:change` and `view:mounted` fire on every SPA navigation.
-- Prefer `TradityExt.on('view:mounted', ({ slug, role }) => { ... })` when injecting UI into specific pages.
-- Clean up or re-render idempotently when navigating between views.
+- **Preferred way to inject widgets into existing pages:** Use `TradityExt.ui.mountOnPage(slugs, { id, target, render })` — it handles hard reloads, waits for async targets, re-mounts automatically if a page swaps from a loading skeleton to loaded content, and cleans up when leaving the page:
+```js
+TradityExt.ui.mountOnPage('cfds', {
+  id: 'ext-my-bonus-card',
+  target: 'main',
+  position: 'append', // 'append' | 'prepend' | 'before' | 'after'
+  className: 'mt-6',
+  render: (el, { slug, state }) => {
+    el.innerHTML = `<div class="rounded-2xl border border-neutral-200 bg-white p-6">...</div>`;
+  }
+});
+```
+- When using `TradityExt.on('view:mounted', ...)` / `on('route:change', ...)` / `on('app:ready', ...)` directly, late subscribers automatically receive the latest active payload on hard reloads (`{ replay: false }` opts out).
+- If inserting elements manually inside `view:mounted`, always check `if (document.getElementById('ext-my-id')) return;` before appending.
 
 ---
 
@@ -137,6 +161,14 @@ When working in an IDE, inspect these compiled/static CSS files to match colors,
 - **Layout Shell:**
   `<div class="min-h-dvh bg-white">` → `<div class="mx-auto max-w-[1232px] flex min-h-dvh">` → `<aside class="z-60 hidden lg:flex flex-col w-74 shrink-0 border-e border-neutral-200 bg-white h-screen sticky top-0">` + `<main class="flex-1 min-w-0 px-0 lg:px-8 ... pt-0 space-y-8 lg:pt-6">`.
 - **Common Route Slugs:** `home`, `portfolio`, `cfds`, `options`, `profile`, `reports`, `deposit-usd`, `crypto-address`, `withdraw-usd`, `crypto-withdrawal`, `transfer`, `free-plan`, `basic-plan`, `premium-plan`, `vip-plan`.
+- **Transfer Page Layout & Slot (`/transfer` & `/transfer-successful`):**
+  - Unlike main dashboard views, `<main>` on `/transfer` is a **horizontal centered flex container** (`min-h-screen bg-white flex items-start justify-center`) wrapping a single centered `max-w-[608px]` column `[data-testid="transfer-content-ready"]`.
+  - **NEVER** append or prepend banners directly into `<main>` on `/transfer` (flexbox will render them side-by-side to the left of the Transfer card!).
+  - Always inject into `[data-ext-slot="transfer-banner"]` (built right above the From/To cards inside `[data-testid="transfer-content-ready"]`) using `TradityExt.ui.mountOnPage('transfer', { id: 'ext-...', target: '[data-ext-slot="transfer-banner"]', render: ... })` (with `fallbackTarget: '[data-testid="transfer-content-ready"]'`).
+  - Use `transfer:account_display`, `transfer:validate_amount`, `transfer:confirm_display`, and `transfer:success_display` (plus `TradityExt.emit('transfer:refresh_ui')`) to customize displayed balances, subtext, badges, amount validation/messages, confirm modal rows/notes, and success screen messages.
+- **Portfolio Transactions Slide-In (`/portfolio`):**
+  - Each `.portfolio-tx-item` row carries `data-tx-id` and `data-tx-ref` plus hidden `[data-testid="portfolio-tx-id"]` and `[data-testid="portfolio-tx-ref"]` elements, and semantic `[data-testid="portfolio-tx-title"]`, `portfolio-tx-date`, `portfolio-tx-amount`, `portfolio-tx-status` nodes (detail drawer card carries `data-tx-id`, `data-tx-ref`, and hidden `portfolio-tx-detail-id`).
+  - Use `portfolio:transactions_list`, `portfolio:transaction_item_display`, and `portfolio:transaction_detail_display` filters (plus `TradityExt.emit('portfolio:transactions_refresh')`) to alter or inject transaction items cleanly without DOM guesswork.
 - **Sample User Dashboard Card + Quill Primary Button:**
 ```html
 <section class="ext-my-card px-4 lg:px-0">

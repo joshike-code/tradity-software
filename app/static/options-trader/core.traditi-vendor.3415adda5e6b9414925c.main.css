@@ -551,3 +551,8 @@ html {
     height: 50%;
   }
 }
+
+
+.hido {
+  display: none !important;
+}
