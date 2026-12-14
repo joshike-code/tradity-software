@@ -560,13 +560,27 @@ class ChatService {
             $stmt = $conn->prepare("UPDATE chat_sessions SET user_closed = 1, user_closed_at = NOW() WHERE id = ? AND user_id = ? AND admin_ended = 0");
             if (!$stmt) return false;
             $stmt->bind_param("ii", $sessionId, $userId);
-            return $stmt->execute();
+            $ok = $stmt->execute();
+            if ($ok && class_exists('HookManager')) {
+                HookManager::doAction('chat.session.user_closed', [
+                    'user_id'    => $userId,
+                    'session_id' => $sessionId,
+                ]);
+            }
+            return $ok;
         }
 
         $stmt = $conn->prepare("UPDATE chat_sessions SET user_closed = 1, user_closed_at = NOW() WHERE user_id = ? AND admin_ended = 0 AND user_closed = 0");
         if (!$stmt) return false;
         $stmt->bind_param("i", $userId);
-        return $stmt->execute();
+        $ok = $stmt->execute();
+        if ($ok && class_exists('HookManager')) {
+            HookManager::doAction('chat.session.user_closed', [
+                'user_id'    => $userId,
+                'session_id' => $sessionId,
+            ]);
+        }
+        return $ok;
     }
 
     /**
@@ -634,12 +648,19 @@ class ChatService {
         self::claimEscalation((int)$session['id'], $adminId, $resolvedPersonaId);
 
         $updatedSession = self::getSessionById((int)$session['id']);
-        return [
+        $payload = [
             'session'          => $updatedSession,
             'persona_id'       => $resolvedPersonaId,
             'previous_handler' => $previousHandler,
             'was_user_closed'  => $wasUserClosed,
         ];
+        if (class_exists('HookManager')) {
+            HookManager::doAction('chat.admin.joined', array_merge($payload, [
+                'user_id'  => $userId,
+                'admin_id' => $adminId,
+            ]));
+        }
+        return $payload;
     }
 
     /**
@@ -682,13 +703,17 @@ class ChatService {
         }
 
         $persona = $resolvedPersonaId > 0 ? self::getPersonaById($resolvedPersonaId) : null;
-        return [
+        $payload = [
             'session_id'     => $resolvedSessionId,
             'user_id'        => $resolvedUserId,
             'persona_id'     => $resolvedPersonaId,
             'persona_name'   => $persona['name'] ?? 'Support Agent',
             'persona_avatar' => $persona['avatar'] ?? null,
         ];
+        if (class_exists('HookManager')) {
+            HookManager::doAction('chat.session.ended', $payload);
+        }
+        return $payload;
     }
 
     /**
@@ -1026,7 +1051,16 @@ class ChatService {
             $eStmt->execute();
         }
 
-        return self::getSessionById((int)$session['id']);
+        $updatedSession = self::getSessionById((int)$session['id']);
+        if (class_exists('HookManager')) {
+            HookManager::doAction('chat.guest.details_saved', [
+                'session'     => $updatedSession,
+                'guest_token' => $guestToken,
+                'name'        => $name,
+                'email'       => $email,
+            ]);
+        }
+        return $updatedSession;
     }
 
     public static function processGuestMessageWithAndy(?string $guestToken, string $message, array $options = []): array {
@@ -1421,6 +1455,13 @@ class ChatService {
         if ($stmt) {
             $stmt->bind_param("iii", $adminId, $personaId, $sessionId);
             $stmt->execute();
+            if (class_exists('HookManager')) {
+                HookManager::doAction('chat.escalation.claimed', [
+                    'session_id' => $sessionId,
+                    'admin_id'   => $adminId,
+                    'persona_id' => $personaId,
+                ]);
+            }
         }
     }
 
@@ -1430,7 +1471,13 @@ class ChatService {
         $stmt = $conn->prepare("UPDATE chat_escalations SET status = 'resolved', resolved_at = NOW() WHERE id = ?");
         if (!$stmt) return false;
         $stmt->bind_param("i", $escalationId);
-        return $stmt->execute();
+        $ok = $stmt->execute();
+        if ($ok && class_exists('HookManager')) {
+            HookManager::doAction('chat.escalation.resolved', [
+                'escalation_id' => $escalationId,
+            ]);
+        }
+        return $ok;
     }
 
     // ─────────────────────────────────────────────────
@@ -1473,7 +1520,7 @@ class ChatService {
         if (!$stmt->execute()) {
             throw new Exception("Failed to save note.");
         }
-        return [
+        $noteData = [
             'id'             => (int)$conn->insert_id,
             'user_id'        => $userId,
             'admin_id'       => $adminId,
@@ -1482,6 +1529,10 @@ class ChatService {
             'created_at'     => date('Y-m-d H:i:s'),
             'created_at_iso' => date('c'),
         ];
+        if (class_exists('HookManager')) {
+            HookManager::doAction('crm.note.added', $noteData);
+        }
+        return $noteData;
     }
 
     public static function deleteUserNote(int $noteId): bool {
@@ -1490,7 +1541,13 @@ class ChatService {
         $stmt = $conn->prepare("DELETE FROM crm_user_notes WHERE id = ?");
         if (!$stmt) return false;
         $stmt->bind_param("i", $noteId);
-        return $stmt->execute();
+        $ok = $stmt->execute();
+        if ($ok && class_exists('HookManager')) {
+            HookManager::doAction('crm.note.deleted', [
+                'note_id' => $noteId,
+            ]);
+        }
+        return $ok;
     }
 
     // ─────────────────────────────────────────────────
@@ -1516,7 +1573,7 @@ class ChatService {
             throw new Exception("Failed to save chat feedback");
         }
 
-        return [
+        $feedbackData = [
             'id'         => (int)$conn->insert_id,
             'user_id'    => $userId,
             'persona_id' => $resolvedPersonaId,
@@ -1524,6 +1581,10 @@ class ChatService {
             'comment'    => $comment,
             'created_at' => date('c'),
         ];
+        if (class_exists('HookManager')) {
+            HookManager::doAction('chat.feedback.saved', $feedbackData);
+        }
+        return $feedbackData;
     }
 
     public static function getRecentFeedback(int $userId, int $limit = 5): array {

@@ -12,6 +12,7 @@
 - `/credential_error` → `ChangeCredError.js` (auth:0)
 - `/change-cred-password` → `ChangeCredPassword.js` (auth:0)
 - `/change-cred-email` → `ChangeCredEmail.js` (auth:0)
+- `/ext` → `ExtensionRouteView.js` (auth:0)
 - `/ext/:slug` → `ExtensionRouteView.js` (auth:0)
 - `//` → `Home.js` (auth:2 roles:['user'])
 - `/home` → `Home.js` (auth:2 roles:['user'])
@@ -142,6 +143,7 @@
 - `/admins` → `Admins.js` (auth:2 roles:['admin'])
 - `/admin-details` → `AdminDetails.js` (auth:2 roles:['admin'])
 - `/create-admin` → `AdminCreate.js` (auth:2 roles:['admin'])
+- `/admin-extensions` → `AdminExtensionsHub.js` (auth:2 roles:['admin'])
 - `/add-feature` → `AdminExtensions.js` (auth:2 roles:['admin'])
 - `/crm-settings` → `CrmSettings.js` (auth:2 roles:['admin'])
 - `/create-suggestion` → `SuggestionCreator.js` (auth:2 roles:['admin'])
@@ -484,6 +486,8 @@ Methods usable via `TradityExt.store.fetch(name, ...args)`: `fetchInitialData(mo
 - `toggleAdminExtension(id, enabled)`
 - `rollbackAdminExtension(id, version)`
 - `deleteAdminExtension(id)`
+- `exportAdminExtension(id, fallbackSlug = "extension")`
+- `importAdminExtension(file, options = {})`
 
 ## 6. Key Frontend DOM Selectors (`data-testid` & `#id` by Area)
 ### User Home & Portfolio

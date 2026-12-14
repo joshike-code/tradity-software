@@ -117,6 +117,15 @@ class CrmSuggestionService
             // Queue WebSocket push to target users
             WebSocketNotificationQueue::queueTradeSuggestionNotification($suggestion, $targetType, $targetValue);
 
+            if (class_exists('HookManager')) {
+                HookManager::doAction('crm.suggestion.created', [
+                    'suggestion'   => $suggestion,
+                    'admin_id'     => $adminId,
+                    'target_type'  => $targetType,
+                    'target_value' => $targetValue,
+                ]);
+            }
+
             return ['success' => true, 'data' => $suggestion];
         } catch (Exception $e) {
             error_log("CrmSuggestionService::createSuggestion - " . $e->getMessage());
@@ -318,6 +327,15 @@ class CrmSuggestionService
                 $stmt->bind_param("iii", $suggestionId, $userId, $tradeAccountId);
                 $stmt->execute();
 
+                if (class_exists('HookManager')) {
+                    HookManager::doAction('crm.suggestion.activated', [
+                        'suggestion_id' => $suggestionId,
+                        'user_id'       => $userId,
+                        'order_type'    => $tradeResult['order_type'],
+                        'pending_id'    => $pendingId,
+                    ]);
+                }
+
                 return [
                     'success'        => true,
                     'pending_id'     => $pendingId,
@@ -350,6 +368,15 @@ class CrmSuggestionService
                 ");
                 $stmt->bind_param("iiii", $suggestionId, $userId, $tradeAccountId, $tradeId);
                 $stmt->execute();
+
+                if (class_exists('HookManager')) {
+                    HookManager::doAction('crm.suggestion.activated', [
+                        'suggestion_id' => $suggestionId,
+                        'user_id'       => $userId,
+                        'order_type'    => 'market',
+                        'trade_id'      => $tradeId,
+                    ]);
+                }
 
                 return [
                     'success'      => true,
@@ -569,7 +596,14 @@ class CrmSuggestionService
                 VALUES (?, ?, ?, 'dismissed', NULL, NOW())
             ");
             $stmt->bind_param("iii", $suggestionId, $userId, $accountId);
-            return $stmt->execute();
+            $ok = $stmt->execute();
+            if ($ok && class_exists('HookManager')) {
+                HookManager::doAction('crm.suggestion.dismissed', [
+                    'suggestion_id' => $suggestionId,
+                    'user_id'       => $userId,
+                ]);
+            }
+            return $ok;
         } catch (Exception $e) {
             error_log("CrmSuggestionService::dismissSuggestion - " . $e->getMessage());
             return false;
@@ -590,7 +624,14 @@ class CrmSuggestionService
                 WHERE id = ? AND created_by = ?
             ");
             $stmt->bind_param("ii", $suggestionId, $adminId);
-            return $stmt->execute();
+            $ok = $stmt->execute();
+            if ($ok && class_exists('HookManager')) {
+                HookManager::doAction('crm.suggestion.cancelled', [
+                    'suggestion_id' => $suggestionId,
+                    'admin_id'      => $adminId,
+                ]);
+            }
+            return $ok;
         } catch (Exception $e) {
             error_log("CrmSuggestionService::cancelSuggestion - " . $e->getMessage());
             return false;

@@ -15,7 +15,44 @@ class HookManager
     private static ?string $bootingExtensionSlug = null;
     private static bool $bootingExtensionIsLocal = false;
     private static bool $shutdownRegistered = false;
+    private static bool $autoloaderRegistered = false;
     private static bool $loaded = false;
+
+    private const RESTRICTED_AUTOLOAD_CLASSES = [
+        'configservice', 'configcontroller',
+        'updateservice', 'updatecontroller',
+        'installservice', 'installcontroller',
+        'envsyncservice',
+    ];
+
+    public static function registerServiceAutoloader(): void
+    {
+        if (self::$autoloaderRegistered) {
+            return;
+        }
+        self::$autoloaderRegistered = true;
+
+        spl_autoload_register(function (string $className): void {
+            $clean = ltrim($className, '\\');
+            if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $clean)) {
+                return;
+            }
+            if (in_array(strtolower($clean), self::RESTRICTED_AUTOLOAD_CLASSES, true)) {
+                return;
+            }
+
+            $candidates = [
+                __DIR__ . '/../services/' . $clean . '.php',
+                __DIR__ . '/' . $clean . '.php',
+            ];
+            foreach ($candidates as $path) {
+                if (is_file($path)) {
+                    require_once $path;
+                    return;
+                }
+            }
+        });
+    }
 
     public static function isSafeMode(): bool
     {
@@ -272,6 +309,7 @@ class HookManager
             return;
         }
         self::$loaded = true;
+        self::registerServiceAutoloader();
         self::registerCrashGuard();
 
         try {

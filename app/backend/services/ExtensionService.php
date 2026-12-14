@@ -2,6 +2,7 @@
 
 require_once __DIR__ . '/../config/db.php';
 require_once __DIR__ . '/../core/response.php';
+require_once __DIR__ . '/../core/jwt_utils.php';
 require_once __DIR__ . '/../core/HookManager.php';
 require_once __DIR__ . '/../core/ExtStorage.php';
 require_once __DIR__ . '/DeepSeekService.php';
@@ -556,7 +557,7 @@ PROMPT;
         }
 
         $res = $conn->query(
-            "SELECT slug, name, version, frontend_js, style_css, updated_at
+            "SELECT slug, name, description, version, frontend_js, style_css, updated_at
              FROM extensions WHERE status = 'enabled' ORDER BY id ASC"
         );
         $list = [];
@@ -565,6 +566,7 @@ PROMPT;
                 $list[] = [
                     'slug' => $row['slug'],
                     'name' => $row['name'],
+                    'description' => (string)($row['description'] ?? ''),
                     'version' => (int)$row['version'],
                     'frontend_js' => (string)($row['frontend_js'] ?? ''),
                     'style_css' => (string)($row['style_css'] ?? ''),
@@ -581,6 +583,7 @@ PROMPT;
         if (HookManager::isSafeMode()) {
             Response::error('Extensions are disabled in safe mode.', 503);
         }
+        HookManager::registerServiceAutoloader();
 
         try {
             $slug = ExtensionValidator::validateSlug($slug);
@@ -631,10 +634,13 @@ PROMPT;
         $headers = function_exists('getallheaders') ? getallheaders() : [];
         $authHeader = $headers['Authorization'] ?? $headers['authorization'] ?? ($_SERVER['HTTP_AUTHORIZATION'] ?? '');
         if ($authHeader && stripos($authHeader, 'Bearer ') === 0) {
-            require_once __DIR__ . '/../core/jwt_utils.php';
-            $decoded = validate_jwt(trim(substr($authHeader, 7)));
-            if ($decoded) {
-                $user = $decoded;
+            try {
+                $decoded = verify_jwt(trim(substr($authHeader, 7)));
+                if ($decoded) {
+                    $user = $decoded;
+                }
+            } catch (\Throwable $e) {
+                $user = null;
             }
         }
 
@@ -667,5 +673,320 @@ PROMPT;
         } finally {
             HookManager::setActiveExtension(null);
         }
+    }
+
+    public static function exportExtensionPackage(int $id): array
+    {
+        $ext = self::getExtension($id);
+        if (!$ext) {
+            return ['success' => false, 'error' => 'Extension not found.'];
+        }
+
+        $frontendJs = (string)($ext['frontend_js'] ?? '');
+        $styleCss = (string)($ext['style_css'] ?? '');
+        $backendPhp = (string)($ext['backend_php'] ?? '');
+
+        $manifest = [
+            'format' => 'traditi-extension',
+            'schema_version' => 1,
+            'name' => (string)$ext['name'],
+            'slug' => (string)$ext['slug'],
+            'description' => (string)($ext['description'] ?? ''),
+            'version' => (int)($ext['version'] ?? 1),
+            'prompt' => (string)($ext['prompt'] ?? ''),
+            'files' => [
+                'frontend_js' => trim($frontendJs) !== '' ? 'frontend.js' : null,
+                'style_css' => trim($styleCss) !== '' ? 'style.css' : null,
+                'backend_php' => trim($backendPhp) !== '' ? 'backend.php' : null,
+            ],
+            'exported_at' => gmdate('c'),
+        ];
+
+        $safeSlug = preg_replace('/[^a-z0-9\-_]/', '-', strtolower((string)$ext['slug'])) ?: 'extension';
+
+        if (class_exists('ZipArchive')) {
+            $tmpPath = tempnam(sys_get_temp_dir(), 'traditi_ext_');
+            if ($tmpPath === false) {
+                return ['success' => false, 'error' => 'Unable to allocate temporary file for export.'];
+            }
+
+            $zip = new \ZipArchive();
+            if ($zip->open($tmpPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
+                @unlink($tmpPath);
+                return ['success' => false, 'error' => 'Failed to create extension ZIP archive.'];
+            }
+
+            $zip->addFromString('manifest.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+            if (trim($frontendJs) !== '') {
+                $zip->addFromString('frontend.js', $frontendJs);
+            }
+            if (trim($styleCss) !== '') {
+                $zip->addFromString('style.css', $styleCss);
+            }
+            if (trim($backendPhp) !== '') {
+                $zip->addFromString('backend.php', $backendPhp);
+            }
+
+            $readme = "Traditi Extension Package\r\n"
+                . "=========================\r\n"
+                . "Name: {$manifest['name']}\r\n"
+                . "Slug: {$manifest['slug']}\r\n"
+                . "Version: v{$manifest['version']}\r\n"
+                . "Description: {$manifest['description']}\r\n\r\n"
+                . "How to install:\r\n"
+                . "1. Open Admin -> Add Feature & Extensions.\r\n"
+                . "2. Click 'Import Extension' and upload this .zip file.\r\n"
+                . "3. Click 'Import as Draft' or 'Import & Activate'.\r\n";
+            $zip->addFromString('README.txt', $readme);
+            $zip->close();
+
+            $binary = file_get_contents($tmpPath);
+            @unlink($tmpPath);
+            if ($binary === false || $binary === '') {
+                return ['success' => false, 'error' => 'Exported ZIP archive was empty.'];
+            }
+
+            return [
+                'success' => true,
+                'filename' => $safeSlug . '.traditi-ext.zip',
+                'mime' => 'application/zip',
+                'binary' => $binary,
+            ];
+        }
+
+        $jsonPkg = $manifest;
+        $jsonPkg['frontend_js'] = $frontendJs;
+        $jsonPkg['style_css'] = $styleCss;
+        $jsonPkg['backend_php'] = $backendPhp;
+
+        return [
+            'success' => true,
+            'filename' => $safeSlug . '.traditi-ext.json',
+            'mime' => 'application/json',
+            'binary' => json_encode($jsonPkg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+        ];
+    }
+
+    private static function parseZipExtensionPackage(string $filePath): array
+    {
+        if (!class_exists('ZipArchive')) {
+            return [
+                'success' => false,
+                'error' => 'ZIP import requires PHP ZipArchive on the server. Use a .traditi-ext.json package instead.',
+            ];
+        }
+
+        $zip = new \ZipArchive();
+        if ($zip->open($filePath) !== true) {
+            return ['success' => false, 'error' => 'Could not open ZIP archive. Ensure the file is a valid .zip package.'];
+        }
+
+        $entries = [];
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $entryName = (string)$zip->getNameIndex($i);
+            if ($entryName === '' || strpos($entryName, '__MACOSX/') === 0 || substr($entryName, -1) === '/') {
+                continue;
+            }
+            if (strpos($entryName, '..') !== false || strpos($entryName, '\\') !== false || strpos($entryName, "\0") !== false || substr($entryName, 0, 1) === '/') {
+                $zip->close();
+                return ['success' => false, 'error' => 'Invalid extension archive: unsafe entry path detected.'];
+            }
+            $stat = $zip->statIndex($i);
+            if (is_array($stat) && isset($stat['size']) && (int)$stat['size'] > 262144) {
+                $zip->close();
+                return ['success' => false, 'error' => 'Archive entry exceeds the 256 KB per-file size limit.'];
+            }
+            $entries[$entryName] = $i;
+        }
+
+        $prefix = '';
+        $manifestIndex = $entries['manifest.json'] ?? null;
+        if ($manifestIndex === null) {
+            foreach ($entries as $entryName => $idx) {
+                if (substr_count($entryName, '/') === 1 && substr($entryName, -14) === '/manifest.json') {
+                    $manifestIndex = $idx;
+                    $prefix = substr($entryName, 0, -13);
+                    break;
+                }
+            }
+        }
+
+        if ($manifestIndex === null) {
+            $zip->close();
+            return ['success' => false, 'error' => 'Invalid Traditi extension package: manifest.json is missing.'];
+        }
+
+        $manifestRaw = $zip->getFromIndex($manifestIndex);
+        $manifest = is_string($manifestRaw) ? json_decode($manifestRaw, true) : null;
+        if (!is_array($manifest) || ($manifest['format'] ?? '') !== 'traditi-extension') {
+            $zip->close();
+            return ['success' => false, 'error' => 'Invalid Traditi extension package: unrecognized manifest format.'];
+        }
+
+        $files = is_array($manifest['files'] ?? null) ? $manifest['files'] : [];
+        $readZipAsset = static function (string $key, string $defaultFile) use ($files, $entries, $prefix, $zip): string {
+            $rel = isset($files[$key]) && is_string($files[$key]) && trim($files[$key]) !== ''
+                ? ltrim($files[$key], '/')
+                : $defaultFile;
+            if (strpos($rel, '..') !== false || strpos($rel, '\\') !== false) {
+                return '';
+            }
+            $fullName = $prefix . $rel;
+            if (!isset($entries[$fullName])) {
+                return '';
+            }
+            $content = $zip->getFromIndex($entries[$fullName]);
+            return is_string($content) ? $content : '';
+        };
+
+        $pkg = [
+            'name' => (string)($manifest['name'] ?? ''),
+            'slug' => (string)($manifest['slug'] ?? ''),
+            'description' => (string)($manifest['description'] ?? ''),
+            'prompt' => (string)($manifest['prompt'] ?? ''),
+            'frontend_js' => $readZipAsset('frontend_js', 'frontend.js'),
+            'style_css' => $readZipAsset('style_css', 'style.css'),
+            'backend_php' => $readZipAsset('backend_php', 'backend.php'),
+        ];
+        $zip->close();
+
+        return ['success' => true, 'package' => $pkg];
+    }
+
+    private static function resolveUniqueSlug(\mysqli $conn, string $baseSlug): string
+    {
+        for ($counter = 2; $counter <= 100; $counter++) {
+            $suffix = '-' . $counter;
+            $candidate = substr($baseSlug, 0, 60 - strlen($suffix)) . $suffix;
+            $stmt = $conn->prepare("SELECT id FROM extensions WHERE slug = ? LIMIT 1");
+            if (!$stmt) {
+                continue;
+            }
+            $stmt->bind_param("s", $candidate);
+            $stmt->execute();
+            $row = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+            if (!$row) {
+                return $candidate;
+            }
+        }
+
+        $randSuffix = '-' . substr(md5((string)microtime(true)), 0, 6);
+        return substr($baseSlug, 0, 60 - strlen($randSuffix)) . $randSuffix;
+    }
+
+    public static function importExtensionPackage(
+        string $filePath,
+        string $originalName = '',
+        bool $enable = false,
+        bool $overwrite = false,
+        ?int $adminId = null
+    ): array {
+        if ($filePath === '' || !is_file($filePath)) {
+            return ['success' => false, 'error' => 'Uploaded extension file could not be read.'];
+        }
+
+        $fileSize = @filesize($filePath);
+        if (!$fileSize || $fileSize > 1048576) {
+            return ['success' => false, 'error' => 'Extension package must be non-empty and under 1 MB.'];
+        }
+
+        $fh = @fopen($filePath, 'rb');
+        $magic = $fh ? fread($fh, 4) : '';
+        if ($fh) {
+            fclose($fh);
+        }
+        $isZip = (substr((string)$magic, 0, 2) === 'PK') || (strtolower(pathinfo($originalName, PATHINFO_EXTENSION)) === 'zip');
+
+        if ($isZip) {
+            $parsed = self::parseZipExtensionPackage($filePath);
+            if (empty($parsed['success'])) {
+                return $parsed;
+            }
+            $pkg = $parsed['package'];
+        } else {
+            $rawJson = @file_get_contents($filePath);
+            $decoded = is_string($rawJson) ? json_decode($rawJson, true) : null;
+            if (!is_array($decoded) || ($decoded['format'] ?? '') !== 'traditi-extension') {
+                return ['success' => false, 'error' => 'Invalid extension file. Upload a .traditi-ext.zip or .traditi-ext.json package.'];
+            }
+            $pkg = [
+                'name' => (string)($decoded['name'] ?? ''),
+                'slug' => (string)($decoded['slug'] ?? ''),
+                'description' => (string)($decoded['description'] ?? ''),
+                'prompt' => (string)($decoded['prompt'] ?? ''),
+                'frontend_js' => (string)($decoded['frontend_js'] ?? ''),
+                'style_css' => (string)($decoded['style_css'] ?? ''),
+                'backend_php' => (string)($decoded['backend_php'] ?? ''),
+            ];
+        }
+
+        $frontendJs = (string)$pkg['frontend_js'];
+        $styleCss = (string)$pkg['style_css'];
+        $backendPhp = (string)$pkg['backend_php'];
+
+        if (trim($frontendJs) === '' && trim($styleCss) === '' && trim($backendPhp) === '') {
+            return ['success' => false, 'error' => 'Extension package contains no JS, CSS, or PHP code.'];
+        }
+
+        $name = substr(trim((string)$pkg['name']), 0, 120);
+        if ($name === '') {
+            $name = 'Imported Extension';
+        }
+
+        try {
+            $slug = ExtensionValidator::validateSlug((string)($pkg['slug'] ?: $name));
+        } catch (\InvalidArgumentException $e) {
+            return ['success' => false, 'error' => $e->getMessage()];
+        }
+
+        $conn = Database::getConnection();
+        $targetId = 0;
+        $finalSlug = $slug;
+        $renamedFrom = null;
+
+        $dupStmt = $conn->prepare("SELECT id FROM extensions WHERE slug = ? LIMIT 1");
+        if ($dupStmt) {
+            $dupStmt->bind_param("s", $slug);
+            $dupStmt->execute();
+            $dupRow = $dupStmt->get_result()->fetch_assoc();
+            $dupStmt->close();
+
+            if ($dupRow) {
+                if ($overwrite) {
+                    $targetId = (int)$dupRow['id'];
+                } else {
+                    $finalSlug = self::resolveUniqueSlug($conn, $slug);
+                    $renamedFrom = $slug;
+                }
+            }
+        }
+
+        $saveResult = self::saveExtension([
+            'id' => $targetId,
+            'name' => $name,
+            'slug' => $finalSlug,
+            'description' => trim((string)$pkg['description']),
+            'prompt' => trim((string)$pkg['prompt']),
+            'frontend_js' => $frontendJs,
+            'style_css' => $styleCss,
+            'backend_php' => $backendPhp,
+            'enable' => $enable,
+        ], $adminId);
+
+        if (empty($saveResult['success'])) {
+            return $saveResult;
+        }
+
+        $response = [
+            'success' => true,
+            'extension' => $saveResult['extension'],
+            'imported' => true,
+            'overwritten' => ($targetId > 0),
+        ];
+        if ($renamedFrom !== null) {
+            $response['renamed_from'] = $renamedFrom;
+        }
+        return $response;
     }
 }

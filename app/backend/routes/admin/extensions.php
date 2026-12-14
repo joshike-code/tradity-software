@@ -5,6 +5,7 @@ use Core\SanitizationService;
 header("Access-Control-Allow-Origin: *");
 header("Access-Control-Allow-Headers: Content-Type, Authorization");
 header("Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS");
+header("Access-Control-Expose-Headers: Content-Disposition");
 
 ini_set('display_errors', 1);
 ini_set('display_startup_errors', 1);
@@ -23,6 +24,8 @@ switch ($_SERVER['REQUEST_METHOD']) {
             ExtensionController::listExtensions();
         } elseif ($action === 'get') {
             ExtensionController::getExtension();
+        } elseif ($action === 'export') {
+            ExtensionController::export();
         } else {
             Response::error('Invalid action', 400);
         }
@@ -38,6 +41,8 @@ switch ($_SERVER['REQUEST_METHOD']) {
             ExtensionController::toggle();
         } elseif ($action === 'rollback') {
             ExtensionController::rollback();
+        } elseif ($action === 'import') {
+            ExtensionController::import($user);
         } else {
             Response::error('Invalid action', 400);
         }

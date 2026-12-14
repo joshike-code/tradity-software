@@ -32,6 +32,11 @@ TradityExt.on('route:change', ({ path, slug, role, query }) => { ... });
 TradityExt.on('view:mounted', ({ path, slug, role, query }) => { ... });
 TradityExt.on('ws:message', (packet) => { ... });
 TradityExt.on('ws:status', (status) => { ... });
+TradityExt.on('crm:snapshot', (msg) => { ... });
+TradityExt.on('crm:activity', (msg) => { ... });
+TradityExt.on('crm:user_status', (msg) => { ... });
+TradityExt.on('crm:escalation', (escalation) => { ... });
+TradityExt.on('crm:chat', (msg) => { ... });
 TradityExt.once('extensions:loaded', ({ count }) => { ... });
 TradityExt.off('route:change', handler);
 
@@ -82,10 +87,10 @@ TradityExt.isSafeMode();
 - **`TradityExt.ui`:** `modal({ title, body, confirmText, cancelText, onConfirm, onCancel, onClose, variant })` (automatically uses `DashboardModal` on User Dashboard/Auth/KYC, `QuillDesktop` / `Quill` on CFDs & Options Web Trader, and `ModalDialogue` on Admin Panel; optional `variant`: `'dashboard' | 'trader-desktop' | 'trader-mobile' | 'admin'`), `closeModals()`, `startLoader()`, `stopLoader()`, `observeDom(selector, cb, { once, root })` (returns `disconnect()`).
 - **`TradityExt.theme`:** `get()` (`{ mode, name, main, light, dark }`), `setCssVar('--name', value)`, `setColors({ main, light, dark })`.
 - **`TradityExt.i18n`:** `t(key, fallback)`, `getLanguage()`.
-- **`TradityExt.ws`:** `getStatus()`, `onMessage(cb)`, `onStatusChange(cb)`, `send(payload)`.
+- **`TradityExt.ws`:** `getStatus()`, `onMessage(cb)`, `onStatusChange(cb)`, `send(payload)`, `subscribeCrm(userId = 'all')`, `sendUserActivity(page, action, details)` (V2 real-time CRM WebSocket stream), `sendUserStatus(status)` (`'online' | 'away' | 'offline'`, with `OnlineActivityService.php` remaining as the HTTP presence fallback).
 - **`TradityExt.trade`:** `isCfdsEnabled()`, `isOptionsEnabled()`, `getCfdsState()` (`{ symbol, marketName, accountType, marketClosed, marginMetrics, openPositionsCount, openPositions, markets }`), `getOptionsState()` (`{ symbol, marketName, tradeMode, accountType, markets }`).
 - **`TradityExt.store`:** `get(key)`, `getAll()`, `set(partial, notify)` (sensitive keys blocked), `subscribe(cb)`, `fetch(methodName, ...args)` (invokes any `stateManager.fetch*`/`refresh*`), `refreshUser()`.
-- **`TradityExt.page`:** `getContext()` (`{ slug, title, category, purpose, path, query }`), `getRecentActions()`, `getCatalog()` (full `V2_PAGE_CATALOG`).
+- **`TradityExt.page`:** `getContext()` (`{ slug, title, category, purpose, path, query }`), `getRecentActions()`, `getCatalog()` (full `V2_PAGE_CATALOG`), `reportFriction(reason, details)`.
 - **`TradityExt.format`:** `balance(amount, symbol)`, `balanceWithSign(amount, symbol)`, `date(value)`, `dateTime(value)`.
 - **`TradityExt.services`:** `callApi(fnName, ...args)` (calls any non-restricted helper from `src/modules/api.js` listed in `docs/llm/FRONTEND_MAP.md`).
 - **`TradityExt.nav`:** `addAdminMenuItem({ id, label, href, iconHtml, onClick })`, `addUserMenuItem({ id, label, href, iconHtml, onClick })` (auto-mounts into sidebars on navigation).
@@ -308,11 +313,13 @@ HookManager::addFilter('ai.chat.system_prompt', function (string $prompt, array 
 - Wallet, Deposits, Transfers & Withdrawals: `wallet.credited`, `wallet.debited`, `deposit.created`, `deposit.status_updated`, `transfer.executed`, `payment.recorded`, `withdraw.created`, `withdraw.approved`, `withdraw.declined`
 - Plans & Options Automation: `plan.activated`, `plan.topped_up`, `plan.withdrawn`, `plan.expired`, `plan.updated`, `options.automation.started`, `options.automation.resumed`, `options.automation.paused`, `options.automation.stopped`, `options.automation.topup_recalculated`
 - Trading: `cfds.order.placed`, `cfds.position.closed`, `options.contract.bought`, `options.contract.settled`
-- Mail & Support Chat: `mail.after_send`, `mail.send_failed`, `chat.message.after_saved` (`$payload`), `chat.escalation.created` (`$payload, $transcript`)
+- Mail & Notifications: `mail.after_send`, `mail.send_failed`, `notification.sent`
+- CRM, Activity, Presence & Support Chat: `user.activity.logged`, `user.online_status.changed`, `crm.note.added`, `crm.note.deleted`, `crm.suggestion.created`, `crm.suggestion.activated`, `crm.suggestion.dismissed`, `crm.suggestion.cancelled`, `chat.message.after_saved` (`$payload`), `chat.escalation.created` (`$payload, $transcript`), `chat.escalation.claimed`, `chat.escalation.resolved`, `chat.admin.joined`, `chat.session.ended`, `chat.session.user_closed`, `chat.guest.details_saved`, `chat.feedback.saved`
 
 **Available Filters (`HookManager::addFilter`):**
+- Validation / Gating (return `['allowed' => false, 'message' => 'Reason', 'code' => 400]` to block): `transfer.before_execute`, `withdraw.before_create`, `cfds.order.before_place`
 - Plans & Automation: `plan.cfd_limits`, `options.automation.plan_max_stake`
-- Mail: `mail.before_send` (`to, subject, body, use_template, cancel`), `mail.template_replacements` (`array $replacements, array $meta`)
+- Mail & Notifications: `mail.before_send` (`to, subject, body, use_template, cancel`), `mail.template_replacements` (`array $replacements, array $meta`), `notification.before_send` (`user_id, type, title, message, send_email, cta, cta_link, cancel`)
 - AI & Support Chat: `ai.chat.system_prompt` (`string $systemPrompt, array $options`), `chat.message.before_send` (`array ['message', 'metadata', 'sender', 'user_id', 'persona_id', 'session_id']`), `chat.andy.context` (`array $userCtx, int $userId, int $sessionId, string $currentPage`), `chat.andy.reply` (`array $ai, int $userId, int $sessionId, string $message, array $userCtx`)
 
 ### Isolated Persistence (`ExtStorage`)

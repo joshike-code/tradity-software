@@ -36,6 +36,30 @@ class NotificationService
         ?string $ctaLink = null
     ): array {
         try {
+            if (class_exists('HookManager')) {
+                $notifPayload = HookManager::applyFilters('notification.before_send', [
+                    'user_id'    => $userId,
+                    'type'       => $type,
+                    'title'      => $title,
+                    'message'    => $message,
+                    'send_email' => $sendEmail,
+                    'cta'        => $cta,
+                    'cta_link'   => $ctaLink,
+                    'cancel'     => false,
+                ]);
+                if (is_array($notifPayload)) {
+                    if (!empty($notifPayload['cancel'])) {
+                        return ['success' => true, 'in_app' => false, 'email' => false, 'cancelled' => true];
+                    }
+                    $type = (string)($notifPayload['type'] ?? $type);
+                    $title = (string)($notifPayload['title'] ?? $title);
+                    $message = (string)($notifPayload['message'] ?? $message);
+                    $sendEmail = (bool)($notifPayload['send_email'] ?? $sendEmail);
+                    $cta = $notifPayload['cta'] ?? $cta;
+                    $ctaLink = $notifPayload['cta_link'] ?? $ctaLink;
+                }
+            }
+
             // Save in-app notification to database
             $inAppResult = self::saveInAppNotification($userId, $type, $title, $message, $cta, $ctaLink);
             
@@ -43,6 +67,20 @@ class NotificationService
             $emailResult = true;
             if ($sendEmail) {
                 $emailResult = self::sendEmailNotification($userId, $type, $title, $message, $cta, $ctaLink);
+            }
+
+            if (class_exists('HookManager')) {
+                HookManager::doAction('notification.sent', [
+                    'user_id'    => $userId,
+                    'type'       => $type,
+                    'title'      => $title,
+                    'message'    => $message,
+                    'send_email' => $sendEmail,
+                    'cta'        => $cta,
+                    'cta_link'   => $ctaLink,
+                    'in_app'     => $inAppResult,
+                    'email'      => $emailResult,
+                ]);
             }
             
             return [

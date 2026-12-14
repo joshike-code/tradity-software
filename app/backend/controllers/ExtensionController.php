@@ -123,6 +123,74 @@ class ExtensionController
         Response::success(['deleted' => true]);
     }
 
+    public static function export(): void
+    {
+        $id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
+        if ($id <= 0) {
+            Response::error('Valid extension id is required.', 400);
+        }
+
+        $pkg = ExtensionService::exportExtensionPackage($id);
+        if (empty($pkg['success'])) {
+            Response::error($pkg['error'] ?? 'Failed to export extension.', 404);
+        }
+
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+
+        $safeFileName = preg_replace('/[^a-zA-Z0-9._-]/', '_', (string)$pkg['filename']);
+        header('Content-Type: ' . $pkg['mime']);
+        header('Content-Disposition: attachment; filename="' . $safeFileName . '"');
+        header('Content-Length: ' . strlen((string)$pkg['binary']));
+        header('Cache-Control: no-store, no-cache, must-revalidate');
+        header('Access-Control-Expose-Headers: Content-Disposition');
+
+        echo $pkg['binary'];
+        exit;
+    }
+
+    public static function import($user): void
+    {
+        $enable = !empty($_POST['enable']) && $_POST['enable'] !== '0' && $_POST['enable'] !== 'false';
+        $overwrite = !empty($_POST['overwrite']) && $_POST['overwrite'] !== '0' && $_POST['overwrite'] !== 'false';
+        $adminId = !empty($user->user_id) ? (int)$user->user_id : null;
+
+        if (isset($_FILES['file']) && is_array($_FILES['file'])) {
+            $errCode = (int)($_FILES['file']['error'] ?? UPLOAD_ERR_NO_FILE);
+            if ($errCode !== UPLOAD_ERR_OK) {
+                Response::error('File upload failed (error code ' . $errCode . ').', 400);
+            }
+            $result = ExtensionService::importExtensionPackage(
+                (string)$_FILES['file']['tmp_name'],
+                (string)($_FILES['file']['name'] ?? ''),
+                $enable,
+                $overwrite,
+                $adminId
+            );
+        } else {
+            $rawBody = (string)file_get_contents('php://input');
+            $decoded = json_decode($rawBody, true);
+            if (!is_array($decoded) || ($decoded['format'] ?? '') !== 'traditi-extension') {
+                Response::error('Extension package file (.zip or .json) is required.', 400);
+            }
+            $enable = !empty($decoded['enable']);
+            $overwrite = !empty($decoded['overwrite']);
+            $tmpJson = tempnam(sys_get_temp_dir(), 'traditi_imp_');
+            if ($tmpJson === false) {
+                Response::error('Unable to process imported extension package.', 500);
+            }
+            file_put_contents($tmpJson, $rawBody);
+            $result = ExtensionService::importExtensionPackage($tmpJson, 'package.traditi-ext.json', $enable, $overwrite, $adminId);
+            @unlink($tmpJson);
+        }
+
+        if (empty($result['success'])) {
+            Response::error($result['error'] ?? 'Failed to import extension.', 400);
+        }
+        Response::success($result);
+    }
+
     public static function manifest(): void
     {
         $manifest = ExtensionService::getActiveManifest();

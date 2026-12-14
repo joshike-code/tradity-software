@@ -351,6 +351,34 @@ class CfdsTradeService
             }
 
             $balance = round((float)$lockedAcc['balance'], 2);
+
+            if (class_exists('HookManager')) {
+                $gate = HookManager::applyFilters('cfds.order.before_place', [
+                    'allowed'      => true,
+                    'message'      => '',
+                    'code'         => 400,
+                    'user_id'      => $userId,
+                    'account'      => $accountHash,
+                    'account_type' => $accountType,
+                    'symbol'       => $symbol,
+                    'side'         => $side,
+                    'order_type'   => $orderType,
+                    'volume'       => $volume,
+                    'leverage'     => $leverage,
+                    'margin'       => $margin,
+                    'balance'      => $balance,
+                ]);
+                if (is_array($gate) && array_key_exists('allowed', $gate) && !$gate['allowed']) {
+                    $conn->rollback();
+                    $errMsg = trim((string)($gate['message'] ?? '')) ?: 'Order blocked by platform rule.';
+                    $errCode = (int)($gate['code'] ?? 400);
+                    if ($errCode < 400 || $errCode >= 500) {
+                        $errCode = 400;
+                    }
+                    return ['ok' => false, 'code' => $errCode, 'message' => $errMsg];
+                }
+            }
+
             if ($balance < $margin) {
                 $conn->rollback();
                 return [

@@ -114,5 +114,5 @@ Dynamic extension endpoints: `/api/ext/<slug>/<action>` (dispatched to extension
 - `/api/chat/personas` — `[GET]` (Roles: 'user', 'admin', 'superadmin')
 - `/api/contact_us` — `[POST]` (Public / Custom)
 - `/api/log-client-error` — `[POST]` (Public / Custom)
-- `/api/admin/extensions` — `[GET, POST, DELETE]` (Roles: 'superadmin') | actions: `list`, `get`, `generate`, `save`, `toggle`, `rollback`
+- `/api/admin/extensions` — `[GET, POST, DELETE]` (Roles: 'superadmin') | actions: `list`, `get`, `export`, `generate`, `save`, `toggle`, `rollback`, `import`
 - `/api/extensions/manifest` — `[GET/POST]` (Public / Custom)

@@ -52,7 +52,25 @@ class ActivityService
                 $stmt->execute();
                 $result = $stmt->get_result();
                 $activity = $result->fetch_assoc();
-                
+
+                if (class_exists('HookManager')) {
+                    HookManager::doAction(
+                        'user.activity.logged',
+                        is_array($activity)
+                            ? $activity
+                            : [
+                                'id'         => $activity_id,
+                                'user_id'    => $user_id,
+                                'action'     => $action,
+                                'status'     => $status,
+                                'browser'    => $browser,
+                                'country'    => $country,
+                                'ip_address' => $ip_address,
+                                'date'       => $date,
+                            ]
+                    );
+                }
+
                 Response::success($activity, 'Activity logged successfully');
             } else {
                 Response::error('Failed to log activity', 500);
@@ -81,7 +99,20 @@ class ActivityService
             $stmt = $conn->prepare("INSERT INTO activity (user_id, action, browser, country, ip_address, status, date) VALUES (?, ?, ?, ?, ?, ?, ?)");
             $stmt->bind_param("sssssss", $user_id, $action, $browser, $country, $ip_address, $status, $date);
             
-            return $stmt->execute();
+            $ok = $stmt->execute();
+            if ($ok && class_exists('HookManager')) {
+                HookManager::doAction('user.activity.logged', [
+                    'id'         => (int)$conn->insert_id,
+                    'user_id'    => $user_id,
+                    'action'     => $action,
+                    'status'     => $status,
+                    'browser'    => $browser,
+                    'country'    => $country,
+                    'ip_address' => $ip_address,
+                    'date'       => $date,
+                ]);
+            }
+            return $ok;
         } catch (Exception $e) {
             error_log("ActivityService::logActivitySilent - " . $e->getMessage());
             return false;

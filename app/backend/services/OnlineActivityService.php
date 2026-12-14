@@ -53,6 +53,14 @@ class OnlineActivityService
             $stmt->bind_param("ssssi", $status, $current_time, $last_activity, $account_id_hash, $user_id);
             
             if ($stmt->execute()) {
+                if (class_exists('HookManager')) {
+                    HookManager::doAction('user.online_status.changed', [
+                        'user_id'       => $user_id,
+                        'account_hash'  => $account_id_hash,
+                        'status'        => $status,
+                        'last_activity' => $last_activity,
+                    ]);
+                }
                 Response::success('Account online status updated successfully');
             } else {
                 Response::error('Failed to update account online status', 500);
@@ -116,6 +124,14 @@ class OnlineActivityService
             $stmt->bind_param("ssssi", $new_status, $current_time, $last_activity, $account_id_hash, $user_id);
             
             if ($stmt->execute()) {
+                if ($new_status !== ($account['online_status'] ?? '') && class_exists('HookManager')) {
+                    HookManager::doAction('user.online_status.changed', [
+                        'user_id'       => $user_id,
+                        'account_hash'  => $account_id_hash,
+                        'status'        => $new_status,
+                        'last_activity' => $last_activity,
+                    ]);
+                }
                 Response::success('Heartbeat recorded');
             } else {
                 Response::error('Failed to send heartbeat', 500);
@@ -296,6 +312,14 @@ class OnlineActivityService
             $stmt->bind_param("sssi", $status, $current_time, $account_id_hash, $user_id);
             
             if ($stmt->execute()) {
+                if (class_exists('HookManager')) {
+                    HookManager::doAction('user.online_status.changed', [
+                        'user_id'       => $user_id,
+                        'account_hash'  => $account_id_hash,
+                        'status'        => $status,
+                        'last_activity' => $current_time,
+                    ]);
+                }
                 Response::success('Account marked as offline');
             } else {
                 Response::error('Failed to mark account as offline', 500);

@@ -237,6 +237,26 @@ class WithdrawService
             Response::error('Insufficient wallet balance', 402);
         }
 
+        if (class_exists('HookManager')) {
+            $gate = HookManager::applyFilters('withdraw.before_create', [
+                'allowed'        => true,
+                'message'        => '',
+                'code'           => 400,
+                'user_id'        => $user_id,
+                'method'         => $method,
+                'amount'         => $amount,
+                'wallet_balance' => $balance,
+            ]);
+            if (is_array($gate) && array_key_exists('allowed', $gate) && !$gate['allowed']) {
+                $errMsg = trim((string)($gate['message'] ?? '')) ?: 'Withdrawal blocked by platform rule.';
+                $errCode = (int)($gate['code'] ?? 400);
+                if ($errCode < 400 || $errCode >= 500) {
+                    $errCode = 400;
+                }
+                Response::error($errMsg, $errCode);
+            }
+        }
+
         $conn->begin_transaction();
 
         try {

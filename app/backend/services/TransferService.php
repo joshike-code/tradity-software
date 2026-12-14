@@ -111,6 +111,30 @@ class TransferService
             $walletBal  = (float)$uRow['wallet_balance'];
             $serviceBal = (float)$aRow['balance'];
 
+            if (class_exists('HookManager')) {
+                $gate = HookManager::applyFilters('transfer.before_execute', [
+                    'allowed'         => true,
+                    'message'         => '',
+                    'code'            => 400,
+                    'user_id'         => $user_id,
+                    'from'            => $from,
+                    'to'              => $to,
+                    'service'         => $service,
+                    'account_hash'    => $accountHash,
+                    'amount'          => $amount,
+                    'wallet_balance'  => $walletBal,
+                    'service_balance' => $serviceBal,
+                ]);
+                if (is_array($gate) && array_key_exists('allowed', $gate) && !$gate['allowed']) {
+                    $errMsg = trim((string)($gate['message'] ?? '')) ?: 'Transfer blocked by platform rule.';
+                    $errCode = (int)($gate['code'] ?? 400);
+                    if ($errCode < 400 || $errCode >= 500) {
+                        $errCode = 400;
+                    }
+                    throw new \RuntimeException($errMsg, $errCode);
+                }
+            }
+
             if ($from === 'wallet') {
                 if ($walletBal < $amount) {
                     throw new \RuntimeException('Insufficient wallet balance.', 402);

@@ -1,18 +1,32 @@
 # Traditi Backend Services & HookManager Reference
 
-All classes below live in `app/backend/core/` and `app/backend/services/` and can be `require_once`'d and called safely from extensions.
+All classes below live in `app/backend/core/` and `app/backend/services/` and are **auto-loaded automatically** for extensions — call them directly (e.g. `WalletService::credit(...)`) without writing `require_once` or `../..` paths.
 
 ## Live `HookManager` Hooks
 ### Actions (`HookManager::addAction`)
 - `ext.init` (Core boot after enabled extensions load)
 - `cfds.order.placed` (CfdsTradeService.php)
 - `cfds.position.closed` (CfdsTradeService.php)
+- `chat.admin.joined` (ChatService.php)
+- `chat.escalation.claimed` (ChatService.php)
 - `chat.escalation.created` (ChatService.php)
+- `chat.escalation.resolved` (ChatService.php)
+- `chat.feedback.saved` (ChatService.php)
+- `chat.guest.details_saved` (ChatService.php)
 - `chat.message.after_saved` (ChatService.php)
+- `chat.session.ended` (ChatService.php)
+- `chat.session.user_closed` (ChatService.php)
+- `crm.note.added` (ChatService.php)
+- `crm.note.deleted` (ChatService.php)
+- `crm.suggestion.activated` (CrmSuggestionService.php)
+- `crm.suggestion.cancelled` (CrmSuggestionService.php)
+- `crm.suggestion.created` (CrmSuggestionService.php)
+- `crm.suggestion.dismissed` (CrmSuggestionService.php)
 - `deposit.created` (BankPaymentService.php, CryptoPaymentService.php)
 - `deposit.status_updated` (BankPaymentService.php, CryptoPaymentService.php)
 - `mail.after_send` (MailService.php)
 - `mail.send_failed` (MailService.php)
+- `notification.sent` (NotificationService.php)
 - `options.automation.paused` (OptionsAutomationService.php)
 - `options.automation.resumed` (OptionsAutomationService.php)
 - `options.automation.started` (OptionsAutomationService.php)
@@ -27,7 +41,9 @@ All classes below live in `app/backend/core/` and `app/backend/services/` and ca
 - `plan.updated` (PlanService.php)
 - `plan.withdrawn` (TransferService.php)
 - `transfer.executed` (TransferService.php)
+- `user.activity.logged` (ActivityService.php)
 - `user.login.after` (UserService.php)
+- `user.online_status.changed` (OnlineActivityService.php)
 - `user.register.after` (UserService.php)
 - `wallet.credited` (WalletService.php)
 - `wallet.debited` (WalletService.php)
@@ -37,13 +53,17 @@ All classes below live in `app/backend/core/` and `app/backend/services/` and ca
 
 ### Filters (`HookManager::addFilter`)
 - `ai.chat.system_prompt` (DeepSeekService.php)
+- `cfds.order.before_place` (CfdsTradeService.php)
 - `chat.andy.context` (ChatService.php)
 - `chat.andy.reply` (ChatService.php)
 - `chat.message.before_send` (ChatService.php)
 - `mail.before_send` (MailService.php)
 - `mail.template_replacements` (MailService.php)
+- `notification.before_send` (NotificationService.php)
 - `options.automation.plan_max_stake` (OptionsAutomationService.php)
 - `plan.cfd_limits` (PlanService.php)
+- `transfer.before_execute` (TransferService.php)
+- `withdraw.before_create` (WithdrawService.php)
 
 ## `core/` Classes & Public Signatures
 
@@ -54,6 +74,7 @@ All classes below live in `app/backend/core/` and `app/backend/services/` and ca
 - `static all(string $slug): array`
 
 ### `HookManager` (`core/HookManager.php`)
+- `static registerServiceAutoloader(): void`
 - `static isSafeMode(): bool`
 - `static setActiveExtension(?string $slug, bool $isLocal = false): void`
 - `static getActiveExtension(): ?string`
