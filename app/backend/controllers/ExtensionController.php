@@ -11,7 +11,10 @@ class ExtensionController
     public static function listExtensions(): void
     {
         $items = ExtensionService::listExtensions();
-        Response::success(['extensions' => $items]);
+        Response::success([
+            'extensions' => $items,
+            'current_traditi_version' => ExtensionService::getCurrentPlatformVersion(),
+        ]);
     }
 
     public static function getExtension(): void
@@ -60,6 +63,7 @@ class ExtensionController
             'frontend_js' => (string)($raw['frontend_js'] ?? ''),
             'style_css' => (string)($raw['style_css'] ?? ''),
             'backend_php' => (string)($raw['backend_php'] ?? ''),
+            'min_traditi_version' => trim((string)($raw['min_traditi_version'] ?? '')),
         ];
         if (array_key_exists('enable', $raw)) {
             $payload['enable'] = !empty($raw['enable']);
@@ -154,6 +158,7 @@ class ExtensionController
     {
         $enable = !empty($_POST['enable']) && $_POST['enable'] !== '0' && $_POST['enable'] !== 'false';
         $overwrite = !empty($_POST['overwrite']) && $_POST['overwrite'] !== '0' && $_POST['overwrite'] !== 'false';
+        $forceIncompatible = !empty($_POST['force_incompatible']) && $_POST['force_incompatible'] !== '0' && $_POST['force_incompatible'] !== 'false';
         $adminId = !empty($user->user_id) ? (int)$user->user_id : null;
 
         if (isset($_FILES['file']) && is_array($_FILES['file'])) {
@@ -166,7 +171,8 @@ class ExtensionController
                 (string)($_FILES['file']['name'] ?? ''),
                 $enable,
                 $overwrite,
-                $adminId
+                $adminId,
+                $forceIncompatible
             );
         } else {
             $rawBody = (string)file_get_contents('php://input');
@@ -176,15 +182,19 @@ class ExtensionController
             }
             $enable = !empty($decoded['enable']);
             $overwrite = !empty($decoded['overwrite']);
+            $forceIncompatible = !empty($decoded['force_incompatible']);
             $tmpJson = tempnam(sys_get_temp_dir(), 'traditi_imp_');
             if ($tmpJson === false) {
                 Response::error('Unable to process imported extension package.', 500);
             }
             file_put_contents($tmpJson, $rawBody);
-            $result = ExtensionService::importExtensionPackage($tmpJson, 'package.traditi-ext.json', $enable, $overwrite, $adminId);
+            $result = ExtensionService::importExtensionPackage($tmpJson, 'package.traditi-ext.json', $enable, $overwrite, $adminId, $forceIncompatible);
             @unlink($tmpJson);
         }
 
+        if (!empty($result['requires_confirmation'])) {
+            Response::success($result);
+        }
         if (empty($result['success'])) {
             Response::error($result['error'] ?? 'Failed to import extension.', 400);
         }

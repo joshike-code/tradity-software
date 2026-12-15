@@ -10,11 +10,59 @@ require_once __DIR__ . '/ExtensionValidator.php';
 
 class ExtensionService
 {
+    private static bool $versionColumnChecked = false;
+
+    public static function getCurrentPlatformVersion(): string
+    {
+        $keys = require __DIR__ . '/../config/keys.php';
+        $isDev = isset($keys['system']['environment']) && $keys['system']['environment'] === 'development';
+        $path = __DIR__ . '/../version.txt';
+        if ($isDev) {
+            $path = __DIR__ . '/../../tradity-software/app/backend/version.txt';
+        };
+        if (is_file($path)) {
+            $content = @file_get_contents($path);
+            if (is_string($content) && preg_match('/version\s*=\s*v?([\d\.]+)/i', $content, $m)) {
+                return self::normalizeVersion($m[1]);
+            }
+        }
+        return '';
+    }
+
+    private static function normalizeVersion(?string $ver): string
+    {
+        $clean = ltrim(trim((string)$ver), 'vV');
+        if ($clean === '' || !preg_match('/^\d+(?:\.\d+){1,3}$/', $clean)) {
+            return '';
+        }
+        return $clean;
+    }
+
+    private static function isIncompatibleVersion(?string $minVer, ?string $currentVer = null): bool
+    {
+        $min = self::normalizeVersion($minVer);
+        $cur = self::normalizeVersion($currentVer ?? self::getCurrentPlatformVersion());
+        return $min !== '' && $cur !== '' && version_compare($min, $cur, '>');
+    }
+
+    private static function ensureVersionColumn(\mysqli $conn): void
+    {
+        if (self::$versionColumnChecked) {
+            return;
+        }
+        self::$versionColumnChecked = true;
+        $colCheck = $conn->query("SHOW COLUMNS FROM extensions LIKE 'min_traditi_version'");
+        if ($colCheck && $colCheck->num_rows === 0) {
+            @$conn->query("ALTER TABLE extensions ADD COLUMN min_traditi_version VARCHAR(24) NULL DEFAULT NULL AFTER version");
+        }
+    }
+
     public static function listExtensions(): array
     {
         $conn = Database::getConnection();
+        self::ensureVersionColumn($conn);
         $res = $conn->query(
-            "SELECT id, slug, name, description, prompt, status, frontend_js, style_css, backend_php, version, last_error, created_by, created_at, updated_at
+            "SELECT id, slug, name, description, prompt, status, frontend_js, style_css, backend_php, version, min_traditi_version, last_error, created_by, created_at, updated_at
              FROM extensions ORDER BY updated_at DESC, id DESC"
         );
         $items = [];
@@ -22,6 +70,7 @@ class ExtensionService
             while ($row = $res->fetch_assoc()) {
                 $row['id'] = (int)$row['id'];
                 $row['version'] = (int)$row['version'];
+                $row['min_traditi_version'] = (string)($row['min_traditi_version'] ?? '');
                 $row['has_js'] = trim((string)$row['frontend_js']) !== '';
                 $row['has_css'] = trim((string)$row['style_css']) !== '';
                 $row['has_php'] = trim((string)$row['backend_php']) !== '';
@@ -34,6 +83,7 @@ class ExtensionService
     public static function getExtension(int $id): ?array
     {
         $conn = Database::getConnection();
+        self::ensureVersionColumn($conn);
         $stmt = $conn->prepare("SELECT * FROM extensions WHERE id = ? LIMIT 1");
         if (!$stmt) {
             return null;
@@ -49,6 +99,7 @@ class ExtensionService
 
         $ext['id'] = (int)$ext['id'];
         $ext['version'] = (int)$ext['version'];
+        $ext['min_traditi_version'] = (string)($ext['min_traditi_version'] ?? '');
 
         $vStmt = $conn->prepare(
             "SELECT id, version, prompt, frontend_js, style_css, backend_php, created_at
@@ -354,6 +405,11 @@ PROMPT;
         }
 
         $conn = Database::getConnection();
+        self::ensureVersionColumn($conn);
+
+        $requestedMinVer = self::normalizeVersion((string)($payload['min_traditi_version'] ?? ''));
+        $platformVer = self::getCurrentPlatformVersion();
+        $preserveRequested = !empty($payload['preserve_min_version']);
 
         if ($id > 0) {
             $existing = self::getExtension($id);
@@ -366,6 +422,25 @@ PROMPT;
                 $status = $enable ? 'enabled' : 'disabled';
             }
 
+            $existingMin = self::normalizeVersion((string)($existing['min_traditi_version'] ?? ''));
+            if ($preserveRequested && $requestedMinVer !== '') {
+                $minTraditiVer = $requestedMinVer;
+            } elseif ($existingMin !== '' && $platformVer !== '' && version_compare($existingMin, $platformVer, '>')) {
+                $minTraditiVer = $existingMin;
+            } else {
+                $minTraditiVer = $platformVer !== ''
+                    ? $platformVer
+                    : ($requestedMinVer !== '' ? $requestedMinVer : $existingMin);
+            }
+            $minParam = $minTraditiVer !== '' ? $minTraditiVer : null;
+
+            if ($enable && self::isIncompatibleVersion($minTraditiVer, $platformVer)) {
+                return [
+                    'success' => false,
+                    'error' => "Cannot enable this extension: it requires Traditi v{$minTraditiVer} and above, but your installation is on v{$platformVer}. Save as Draft or update Traditi first.",
+                ];
+            }
+
             // If slug changed, remove old file
             if ($existing['slug'] !== $slug) {
                 HookManager::syncExtensionFile($existing['slug'], null, false);
@@ -373,13 +448,13 @@ PROMPT;
 
             $stmt = $conn->prepare(
                 "UPDATE extensions
-                 SET slug = ?, name = ?, description = ?, prompt = ?, status = ?, frontend_js = ?, style_css = ?, backend_php = ?, version = ?, last_error = NULL
+                 SET slug = ?, name = ?, description = ?, prompt = ?, status = ?, frontend_js = ?, style_css = ?, backend_php = ?, version = ?, min_traditi_version = ?, last_error = NULL
                  WHERE id = ?"
             );
             if (!$stmt) {
                 return ['success' => false, 'error' => 'Database error preparing update.'];
             }
-            $stmt->bind_param("ssssssssii", $slug, $name, $description, $prompt, $status, $frontendJs, $styleCss, $backendPhp, $newVersion, $id);
+            $stmt->bind_param("ssssssssisi", $slug, $name, $description, $prompt, $status, $frontendJs, $styleCss, $backendPhp, $newVersion, $minParam, $id);
             if (!$stmt->execute()) {
                 $err = $stmt->error;
                 $stmt->close();
@@ -399,16 +474,28 @@ PROMPT;
                 }
             }
 
+            $minTraditiVer = ($preserveRequested && $requestedMinVer !== '')
+                ? $requestedMinVer
+                : ($platformVer !== '' ? $platformVer : $requestedMinVer);
+            $minParam = $minTraditiVer !== '' ? $minTraditiVer : null;
+
+            if ($enable && self::isIncompatibleVersion($minTraditiVer, $platformVer)) {
+                return [
+                    'success' => false,
+                    'error' => "Cannot enable this extension: it requires Traditi v{$minTraditiVer} and above, but your installation is on v{$platformVer}. Save as Draft or update Traditi first.",
+                ];
+            }
+
             $newVersion = 1;
             $status = $enable ? 'enabled' : 'draft';
             $stmt = $conn->prepare(
-                "INSERT INTO extensions (slug, name, description, prompt, status, frontend_js, style_css, backend_php, version, created_by)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                "INSERT INTO extensions (slug, name, description, prompt, status, frontend_js, style_css, backend_php, version, min_traditi_version, created_by)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             );
             if (!$stmt) {
                 return ['success' => false, 'error' => 'Database error preparing insert.'];
             }
-            $stmt->bind_param("ssssssssii", $slug, $name, $description, $prompt, $status, $frontendJs, $styleCss, $backendPhp, $newVersion, $adminId);
+            $stmt->bind_param("ssssssssisi", $slug, $name, $description, $prompt, $status, $frontendJs, $styleCss, $backendPhp, $newVersion, $minParam, $adminId);
             if (!$stmt->execute()) {
                 $err = $stmt->error;
                 $stmt->close();
@@ -445,6 +532,14 @@ PROMPT;
         }
 
         if ($enable) {
+            $minVer = self::normalizeVersion((string)($ext['min_traditi_version'] ?? ''));
+            $currentVer = self::getCurrentPlatformVersion();
+            if (self::isIncompatibleVersion($minVer, $currentVer)) {
+                return [
+                    'success' => false,
+                    'error' => "Cannot enable this extension: it requires Traditi v{$minVer} and above, but your installation is on v{$currentVer}. Please update Traditi first.",
+                ];
+            }
             $validation = ExtensionValidator::validateAll($ext['frontend_js'], $ext['style_css'], $ext['backend_php']);
             if (!$validation['valid']) {
                 return ['success' => false, 'error' => implode(' ', $validation['errors'])];
@@ -556,9 +651,10 @@ PROMPT;
         if (!$tableCheck || $tableCheck->num_rows === 0) {
             return ['safe_mode' => false, 'extensions' => []];
         }
+        self::ensureVersionColumn($conn);
 
         $res = $conn->query(
-            "SELECT slug, name, description, version, frontend_js, style_css, updated_at
+            "SELECT slug, name, description, version, min_traditi_version, frontend_js, style_css, updated_at
              FROM extensions WHERE status = 'enabled' ORDER BY id ASC"
         );
         $list = [];
@@ -569,6 +665,7 @@ PROMPT;
                     'name' => $row['name'],
                     'description' => (string)($row['description'] ?? ''),
                     'version' => (int)$row['version'],
+                    'min_traditi_version' => (string)($row['min_traditi_version'] ?? ''),
                     'frontend_js' => (string)($row['frontend_js'] ?? ''),
                     'style_css' => (string)($row['style_css'] ?? ''),
                     'updated_at' => $row['updated_at'],
@@ -687,6 +784,8 @@ PROMPT;
         $styleCss = (string)($ext['style_css'] ?? '');
         $backendPhp = (string)($ext['backend_php'] ?? '');
 
+        $minTraditiVer = self::normalizeVersion((string)($ext['min_traditi_version'] ?? '')) ?: self::getCurrentPlatformVersion();
+
         $manifest = [
             'format' => 'traditi-extension',
             'schema_version' => 1,
@@ -694,6 +793,7 @@ PROMPT;
             'slug' => (string)$ext['slug'],
             'description' => (string)($ext['description'] ?? ''),
             'version' => (int)($ext['version'] ?? 1),
+            'min_traditi_version' => $minTraditiVer,
             'prompt' => (string)($ext['prompt'] ?? ''),
             'files' => [
                 'frontend_js' => trim($frontendJs) !== '' ? 'frontend.js' : null,
@@ -754,6 +854,7 @@ PROMPT;
                 . "Name: {$manifest['name']}\r\n"
                 . "Slug: {$manifest['slug']}\r\n"
                 . "Version: v{$manifest['version']}\r\n"
+                . ($minTraditiVer !== '' ? "Compatibility: Traditi v{$minTraditiVer} and above\r\n" : '')
                 . "Description: {$manifest['description']}\r\n\r\n"
                 . "How to Install / Update:\r\n"
                 . "1. Open Admin -> Add Feature & Extensions.\r\n"
@@ -871,6 +972,7 @@ PROMPT;
             'name' => (string)($manifest['name'] ?? ''),
             'slug' => (string)($manifest['slug'] ?? ''),
             'description' => (string)($manifest['description'] ?? ''),
+            'min_traditi_version' => (string)($manifest['min_traditi_version'] ?? ''),
             'prompt' => (string)($manifest['prompt'] ?? ''),
             'frontend_js' => $readZipAsset('frontend_js', 'frontend.js'),
             'style_css' => $readZipAsset('style_css', 'style.css'),
@@ -908,7 +1010,8 @@ PROMPT;
         string $originalName = '',
         bool $enable = false,
         bool $overwrite = false,
-        ?int $adminId = null
+        ?int $adminId = null,
+        bool $forceIncompatible = false
     ): array {
         if ($filePath === '' || !is_file($filePath)) {
             return ['success' => false, 'error' => 'Uploaded extension file could not be read.'];
@@ -942,6 +1045,7 @@ PROMPT;
                 'name' => (string)($decoded['name'] ?? ''),
                 'slug' => (string)($decoded['slug'] ?? ''),
                 'description' => (string)($decoded['description'] ?? ''),
+                'min_traditi_version' => (string)($decoded['min_traditi_version'] ?? ''),
                 'prompt' => (string)($decoded['prompt'] ?? ''),
                 'frontend_js' => (string)($decoded['frontend_js'] ?? ''),
                 'style_css' => (string)($decoded['style_css'] ?? ''),
@@ -968,7 +1072,31 @@ PROMPT;
             return ['success' => false, 'error' => $e->getMessage()];
         }
 
+        $pkgMinVersion = self::normalizeVersion((string)($pkg['min_traditi_version'] ?? ''));
+        $currentVersion = self::getCurrentPlatformVersion();
+        $isIncompatible = self::isIncompatibleVersion($pkgMinVersion, $currentVersion);
+        $savedAsDraftDueToVersion = false;
+
+        if ($isIncompatible) {
+            if (!$forceIncompatible) {
+                return [
+                    'success' => false,
+                    'requires_confirmation' => true,
+                    'draft_only' => true,
+                    'code' => 'VERSION_INCOMPATIBLE',
+                    'extension_name' => $name,
+                    'extension_slug' => $slug,
+                    'required_version' => $pkgMinVersion,
+                    'current_version' => $currentVersion,
+                    'error' => "This extension requires Traditi v{$pkgMinVersion} or above, but your installation is on v{$currentVersion}.",
+                ];
+            }
+            $enable = false;
+            $savedAsDraftDueToVersion = true;
+        }
+
         $conn = Database::getConnection();
+        self::ensureVersionColumn($conn);
         $targetId = 0;
         $finalSlug = $slug;
         $renamedFrom = null;
@@ -999,6 +1127,8 @@ PROMPT;
             'frontend_js' => $frontendJs,
             'style_css' => $styleCss,
             'backend_php' => $backendPhp,
+            'min_traditi_version' => ($pkgMinVersion !== '' ? $pkgMinVersion : $currentVersion),
+            'preserve_min_version' => true,
             'enable' => $enable,
         ], $adminId);
 
@@ -1011,6 +1141,7 @@ PROMPT;
             'extension' => $saveResult['extension'],
             'imported' => true,
             'overwritten' => ($targetId > 0),
+            'saved_as_draft_due_to_version' => $savedAsDraftDueToVersion,
         ];
         if ($renamedFrom !== null) {
             $response['renamed_from'] = $renamedFrom;

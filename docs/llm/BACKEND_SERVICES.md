@@ -314,6 +314,7 @@ All classes below live in `app/backend/core/` and `app/backend/services/` and ar
 - `static getUsdToNairaRate()`
 
 ### `ExtensionService` (`services/ExtensionService.php`)
+- `static getCurrentPlatformVersion(): string`
 - `static listExtensions(): array`
 - `static getExtension(int $id): ?array`
 - `static loadProjectContextMaps(string $prompt = ''): string`

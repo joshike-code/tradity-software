@@ -62,10 +62,27 @@ class ExtensionValidator
             return ['valid' => false, 'errors' => $errors];
         }
 
-        // Scan tokens for dangerous calls, backticks, eval, and sensitive file access
+        // Scan tokens for dangerous calls, backticks, eval, sensitive paths, and unsafe SQL
         $count = count($tokens);
+        $inInterpString = false;
+        $interpBuffer = '';
+        $interpLine = 1;
+
         for ($i = 0; $i < $count; $i++) {
             $tok = $tokens[$i];
+
+            if ($tok === '"') {
+                if (!$inInterpString) {
+                    $inInterpString = true;
+                    $interpBuffer = '';
+                    $interpLine = ($i > 0 && is_array($tokens[$i - 1])) ? (int)$tokens[$i - 1][2] : 1;
+                } else {
+                    self::scanStringLiteral($interpBuffer, $interpLine, $errors);
+                    $inInterpString = false;
+                    $interpBuffer = '';
+                }
+                continue;
+            }
 
             if ($tok === '`') {
                 $errors[] = 'Backtick shell execution operator is not allowed.';
@@ -76,6 +93,28 @@ class ExtensionValidator
                 $type = $tok[0];
                 $text = strtolower((string)$tok[1]);
                 $line = (int)$tok[2];
+
+                if ($type === T_START_HEREDOC) {
+                    $inInterpString = true;
+                    $interpBuffer = '';
+                    $interpLine = $line;
+                    continue;
+                }
+                if ($type === T_END_HEREDOC) {
+                    if ($inInterpString) {
+                        self::scanStringLiteral($interpBuffer, $interpLine, $errors);
+                        $inInterpString = false;
+                        $interpBuffer = '';
+                    }
+                    continue;
+                }
+                if ($inInterpString) {
+                    if ($type === T_ENCAPSED_AND_WHITESPACE) {
+                        $interpBuffer .= (string)$tok[1];
+                    } elseif ($type === T_VARIABLE) {
+                        $interpBuffer .= ' ? ';
+                    }
+                }
 
                 if ($type === T_EVAL) {
                     $errors[] = "Disallowed construct eval() on line $line.";
@@ -112,13 +151,7 @@ class ExtensionValidator
                 }
 
                 if ($type === T_CONSTANT_ENCAPSED_STRING) {
-                    $rawStr = (string)$tok[1];
-                    if (preg_match('/(\.env\b|keys\.php|UpdateService\.php|UpdateController\.php|ConfigService\.php|ConfigController\.php|InstallService\.php|InstallController\.php|EnvSyncService\.php|AuthMiddleware\.php|routes[\/\\\\](config|update|install)\.php|sys_cache_dir|cfg_handler|\.\.\/\.\.)/i', $rawStr, $m)) {
-                        $errors[] = "Access to restricted path/file '{$m[1]}' on line $line is not allowed.";
-                    }
-                    if (preg_match('/\b(DROP\s+TABLE|TRUNCATE\s+TABLE|ALTER\s+TABLE)\b/i', $rawStr, $m)) {
-                        $errors[] = "Destructive SQL '{$m[1]}' on line $line is not allowed in extensions.";
-                    }
+                    self::scanStringLiteral((string)$tok[1], $line, $errors);
                 }
             }
         }
@@ -134,6 +167,25 @@ class ExtensionValidator
             'valid' => empty($errors),
             'errors' => array_values(array_unique($errors)),
         ];
+    }
+
+    private static function scanStringLiteral(string $rawStr, int $line, array &$errors): void
+    {
+        if (preg_match('/(\.env\b|keys\.php|UpdateService\.php|UpdateController\.php|ConfigService\.php|ConfigController\.php|InstallService\.php|InstallController\.php|EnvSyncService\.php|AuthMiddleware\.php|routes[\/\\\\](config|update|install)\.php|sys_cache_dir|cfg_handler|\.\.\/\.\.)/i', $rawStr, $m)) {
+            $errors[] = "Access to restricted path/file '{$m[1]}' on line $line is not allowed.";
+        }
+        if (preg_match('/\b(DROP\s+(?:TABLE|DATABASE|INDEX|VIEW)|TRUNCATE\s+TABLE|ALTER\s+(?:TABLE|DATABASE)|CREATE\s+(?:TABLE|DATABASE|TRIGGER|EVENT|PROCEDURE|FUNCTION)|RENAME\s+TABLE|GRANT\s+[^;]+\s+ON|REVOKE\s+[^;]+\s+ON)\b/i', $rawStr, $m)) {
+            $errors[] = "Destructive/DDL SQL '{$m[1]}' on line $line is not allowed in extensions.";
+        }
+        if (preg_match('/\bDELETE\s+FROM\s+[`]?[a-zA-Z0-9_]+[`]?/i', $rawStr) && !preg_match('/\bWHERE\b/i', $rawStr)) {
+            $errors[] = "Unfiltered DELETE query without a WHERE clause on line $line is not allowed.";
+        }
+        if (preg_match('/\bUPDATE\s+[`]?[a-zA-Z0-9_]+[`]?\s+SET\b/i', $rawStr) && !preg_match('/\bWHERE\b/i', $rawStr)) {
+            $errors[] = "Unfiltered UPDATE query without a WHERE clause on line $line is not allowed.";
+        }
+        if (preg_match('/\b(?:INSERT\s+(?:IGNORE\s+)?INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM)\s+[`]?(?:extensions|extension_versions)[`]?\b/i', $rawStr)) {
+            $errors[] = "Direct SQL writes to core extension tables on line $line are not allowed.";
+        }
     }
 
     public static function validateJs(?string $code): array

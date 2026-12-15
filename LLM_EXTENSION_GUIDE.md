@@ -371,7 +371,7 @@ The following are **blocked** and will fail validation:
 - Dynamic code execution: `eval`, `assert`, `create_function`
 - System/env tampering: `dl`, `ini_set`, `putenv`, `apache_setenv`, `chmod`, `chown`, `symlink`, `link`
 - Accessing sensitive paths: `.env`, `keys.php`, `UpdateService.php`, `AuthMiddleware.php`, or `../..` directory traversal
-- Destructive DDL SQL: `DROP TABLE`, `TRUNCATE TABLE`, `ALTER TABLE`
+- Destructive / schema-altering SQL & unsafe writes: `DROP TABLE/DATABASE/INDEX/VIEW`, `TRUNCATE TABLE`, `ALTER TABLE/DATABASE`, `CREATE TABLE/DATABASE/TRIGGER/EVENT/PROCEDURE/FUNCTION`, `RENAME TABLE`, `GRANT`/`REVOKE`, unfiltered `UPDATE`/`DELETE` queries without a `WHERE` clause, and direct writes to `extensions` or `extension_versions` tables.
 
 ---
 

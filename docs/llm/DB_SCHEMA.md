@@ -310,6 +310,7 @@ Total Tables: **48** (Read-only core queries via `Database::getConnection()` pre
 - `style_css` `mediumtext` [def:NULL]
 - `backend_php` `mediumtext` [def:NULL]
 - `version` `int(11)` [NOT NULL, def:1]
+- `min_traditi_version` `varchar(24)` [def:NULL]
 - `last_error` `text` [def:NULL]
 - `created_by` `int(11)` [def:NULL]
 - `created_at` `timestamp` [def:current_timestamp()]

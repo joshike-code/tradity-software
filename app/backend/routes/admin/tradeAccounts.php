@@ -30,7 +30,7 @@ switch ($_SERVER['REQUEST_METHOD']) {
         if($id === 'all') {
             if(isset($_GET['filter'])) {
                 $filter = $_GET['filter'];
-                if($filter === 'real' || $filter === 'demo') {
+                if($filter === 'real' || $filter === 'demo' || $filter === 'all') {
                     TradeAccountController::getAllAccounts($filter);
                 } else {
                     Response::error('Invalid filter', 400);
