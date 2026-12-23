@@ -301,10 +301,22 @@ class ChatController {
             $sessionId = (int)($input['session_id'] ?? 0);
             $targetUserId = (int)($input['user_id'] ?? 0);
             $personaId = (int)($input['persona_id'] ?? 0);
-            $res = ChatService::adminJoinSession($sessionId, $targetUserId, $personaId, (int)$adminId);
+            $res = ChatService::adminJoinSession($sessionId, $targetUserId, $personaId, (int)$adminId, 'web');
             Response::success($res);
         } catch (Exception $e) {
             error_log("ChatController::adminJoinSession - " . $e->getMessage());
+            Response::error($e->getMessage(), 400);
+        }
+    }
+
+    public static function adminHandbackToAndy($adminId, array $input) {
+        try {
+            $sessionId = (int)($input['session_id'] ?? 0);
+            $targetUserId = (int)($input['user_id'] ?? 0);
+            $res = ChatService::adminHandbackToAndy($sessionId, $targetUserId, (int)$adminId, 'web');
+            Response::success($res);
+        } catch (Exception $e) {
+            error_log("ChatController::adminHandbackToAndy - " . $e->getMessage());
             Response::error($e->getMessage(), 400);
         }
     }
@@ -315,6 +327,7 @@ class ChatController {
             $targetUserId = (int)($input['user_id'] ?? 0);
             $personaId = (int)($input['persona_id'] ?? 0);
             $res = ChatService::adminEndSession($sessionId, $targetUserId, $personaId);
+            WebSocketNotificationQueue::queueChatEnded($res);
             Response::success($res);
         } catch (Exception $e) {
             error_log("ChatController::adminEndSession - " . $e->getMessage());

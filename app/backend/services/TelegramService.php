@@ -11,6 +11,7 @@ class TelegramService
 {
     private static $metaCacheFile = __DIR__ . '/../cache/telegram_chat_meta.json';
     private static $metaCacheTtl = 600;
+    private static $metaFalseTtl = 15;
     private static $tablesEnsured = false;
 
     private static function getEnvFresh(string $key): string
@@ -83,6 +84,19 @@ class TelegramService
         return htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
 
+    private static function neutralizeSlashCommands(string $text): string
+    {
+        // Insert a zero-width space (U+200B) after standalone '/' followed by [A-Za-z0-9_]
+        // so Telegram does not turn app routes like /transfer into clickable bot commands,
+        // while preserving full URLs (https://example.com/transfer) and ratios (BTC/USD).
+        return (string)preg_replace('/(?<![A-Za-z0-9:\/])\/(?=[A-Za-z0-9_])/u', "/\xE2\x80\x8B", $text);
+    }
+
+    private static function formatPlainText(string $text): string
+    {
+        return self::escapeHtml(self::neutralizeSlashCommands($text));
+    }
+
     private static function truncate(string $text, int $max = 3500): string
     {
         if (mb_strlen($text) <= $max) {
@@ -146,12 +160,13 @@ class TelegramService
         if (!$forceRefresh && is_file(self::$metaCacheFile)) {
             $raw = @file_get_contents(self::$metaCacheFile);
             $decoded = $raw ? json_decode($raw, true) : null;
-            if (
-                is_array($decoded)
-                && ($decoded['chat_id'] ?? '') === $chatId
-                && (time() - (int)($decoded['fetched_at'] ?? 0)) < self::$metaCacheTtl
-            ) {
-                return $decoded;
+            if (is_array($decoded) && ($decoded['chat_id'] ?? '') === $chatId) {
+                $ttl = (!empty($decoded['is_forum']) && !empty($decoded['can_manage_topics']))
+                    ? self::$metaCacheTtl
+                    : self::$metaFalseTtl;
+                if ((time() - (int)($decoded['fetched_at'] ?? 0)) < $ttl) {
+                    return $decoded;
+                }
             }
         }
         return null;
@@ -166,6 +181,14 @@ class TelegramService
         @file_put_contents(self::$metaCacheFile, json_encode($meta, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
     }
 
+    public static function buildTopicUrl(string $chatId, int $threadId): string
+    {
+        if ($threadId <= 0 || strpos($chatId, '-100') !== 0) {
+            return '';
+        }
+        return 'https://t.me/c/' . substr($chatId, 4) . '/' . $threadId;
+    }
+
     public static function getChatMeta(string $chatId, bool $forceRefresh = false): array
     {
         $cached = self::loadChatMetaCache($chatId, $forceRefresh);
@@ -176,23 +199,52 @@ class TelegramService
         $res = self::apiRequest('getChat', ['chat_id' => $chatId], 4);
         if (!empty($res['ok']) && is_array($res['result'] ?? null)) {
             $chat = $res['result'];
+            $isForum = !empty($chat['is_forum']);
+            $canManageTopics = false;
+            $botId = 0;
+
+            if ($isForum) {
+                $prevMeta = is_file(self::$metaCacheFile) ? json_decode((string)@file_get_contents(self::$metaCacheFile), true) : null;
+                $botId = (int)($prevMeta['bot_id'] ?? 0);
+                if ($botId <= 0 || $forceRefresh) {
+                    $me = self::apiRequest('getMe', [], 4);
+                    $botId = (int)($me['result']['id'] ?? 0);
+                }
+                if ($botId > 0) {
+                    $memberRes = self::apiRequest('getChatMember', [
+                        'chat_id' => $chatId,
+                        'user_id' => $botId,
+                    ], 4);
+                    if (!empty($memberRes['ok']) && is_array($memberRes['result'] ?? null)) {
+                        $m = $memberRes['result'];
+                        $status = (string)($m['status'] ?? '');
+                        $canManageTopics = ($status === 'creator')
+                            || ($status === 'administrator' && !empty($m['can_manage_topics']));
+                    }
+                }
+            }
+
             $meta = [
-                'chat_id'    => $chatId,
-                'title'      => trim((string)($chat['title'] ?? ($chat['username'] ?? $chat['first_name'] ?? $chatId))),
-                'type'       => (string)($chat['type'] ?? 'unknown'),
-                'is_forum'   => !empty($chat['is_forum']),
-                'fetched_at' => time(),
+                'chat_id'           => $chatId,
+                'title'             => trim((string)($chat['title'] ?? ($chat['username'] ?? $chat['first_name'] ?? $chatId))),
+                'type'              => (string)($chat['type'] ?? 'unknown'),
+                'is_forum'          => $isForum,
+                'can_manage_topics' => $canManageTopics,
+                'bot_id'            => $botId,
+                'fetched_at'        => time(),
             ];
             self::saveChatMetaCache($meta);
             return $meta;
         }
 
         return [
-            'chat_id'    => $chatId,
-            'title'      => '',
-            'type'       => 'unknown',
-            'is_forum'   => false,
-            'fetched_at' => time(),
+            'chat_id'           => $chatId,
+            'title'             => '',
+            'type'              => 'unknown',
+            'is_forum'          => false,
+            'can_manage_topics' => false,
+            'bot_id'            => 0,
+            'fetched_at'        => time(),
         ];
     }
 
@@ -200,6 +252,125 @@ class TelegramService
     {
         $meta = self::getChatMeta($chatId, $forceRefresh);
         return !empty($meta['is_forum']);
+    }
+
+    public static function isForumReady(string $chatId, bool $forceRefresh = false): bool
+    {
+        $meta = self::getChatMeta($chatId, $forceRefresh);
+        return !empty($meta['is_forum']) && !empty($meta['can_manage_topics']);
+    }
+
+    private static function getStoredSessionThreadId(string $chatId, int $sessionId): ?int
+    {
+        try {
+            $conn = Database::ensureConnection();
+            self::ensureTables($conn);
+            $topicKey = 'chat_session_' . $sessionId;
+            $stmt = $conn->prepare("SELECT thread_id FROM telegram_topics WHERE chat_id = ? AND topic_key = ? LIMIT 1");
+            if (!$stmt) return null;
+            $stmt->bind_param("ss", $chatId, $topicKey);
+            $stmt->execute();
+            $row = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+            $tid = (int)($row['thread_id'] ?? 0);
+            return $tid > 0 ? $tid : null;
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    public static function ensureSessionTopic(string $chatId, int $sessionId, bool $backfillRecent = true): array
+    {
+        $result = [
+            'thread_id' => null,
+            'url'       => '',
+            'created'   => false,
+            'title'     => "Chat #{$sessionId}",
+            'error'     => null,
+        ];
+
+        $meta = self::getChatMeta($chatId);
+        if (empty($meta['is_forum'])) {
+            $result['error'] = 'Topics are not enabled in this Telegram group.';
+            return $result;
+        }
+        if (empty($meta['can_manage_topics'])) {
+            $result['error'] = 'Grant the bot "Manage Topics" admin permission.';
+            return $result;
+        }
+
+        $session = ChatService::getSessionById($sessionId);
+        if (!$session) {
+            $result['error'] = 'Session not found.';
+            return $result;
+        }
+
+        $userId = !empty($session['user_id']) ? (int)$session['user_id'] : null;
+        $isGuest = !$userId;
+        $clientName = $isGuest
+            ? trim((string)($session['guest_name'] ?? '')) ?: 'Guest'
+            : self::getUserLabel($userId);
+        $shortName = mb_substr($isGuest ? ($session['guest_name'] ?? 'Guest') : (explode(' (', $clientName)[0] ?? 'Client'), 0, 32);
+        $topicTitle = "💬 {$shortName} (#{$sessionId})";
+        $result['title'] = $topicTitle;
+
+        $existingTid = self::getStoredSessionThreadId($chatId, $sessionId);
+        if ($existingTid && $existingTid > 0) {
+            $result['thread_id'] = $existingTid;
+            $result['url'] = self::buildTopicUrl($chatId, $existingTid);
+            return $result;
+        }
+
+        $threadId = self::getOrCreateTopicThreadId($chatId, "chat_session_{$sessionId}", $topicTitle, $sessionId, $userId);
+        if (!$threadId || $threadId <= 0) {
+            $result['error'] = 'Telegram rejected createForumTopic. Check bot Manage Topics permission.';
+            return $result;
+        }
+
+        $result['thread_id'] = $threadId;
+        $result['url'] = self::buildTopicUrl($chatId, $threadId);
+        $result['created'] = true;
+
+        if ($backfillRecent) {
+            $clientDisplay = $isGuest && !empty($session['guest_email'])
+                ? "{$clientName} ({$session['guest_email']})"
+                : ($isGuest ? "Guest #{$sessionId}" : $clientName);
+            $isHuman = (($session['handler_type'] ?? 'bot') === 'human');
+            $messages = array_slice(ChatService::getSessionMessages($sessionId, 6), -6);
+
+            $lines = [
+                "<b>💬 Chat Thread Started — #S{$sessionId}</b>",
+                "<b>Client:</b> " . self::escapeHtml($clientDisplay),
+                "<b>Handler:</b> " . ($isHuman ? '🎧 Human Admin' : '🤖 Andy AI'),
+            ];
+            if (!empty($messages)) {
+                $lines[] = "";
+                $lines[] = "<b>Recent messages:</b>";
+                foreach ($messages as $m) {
+                    $mSender = (string)($m['sender'] ?? 'user');
+                    $who = $mSender === 'user' ? '👤 Client' : ($mSender === 'bot' ? '🤖 Andy AI' : ($mSender === 'system' ? 'ℹ️' : '🎧 Agent'));
+                    $txt = self::truncate(trim((string)($m['message'] ?? '')), 260);
+                    $lines[] = "{$who}: " . self::formatPlainText($txt);
+                }
+            }
+            $lines[] = "";
+            $lines[] = "<i>Reply directly in this thread to message the client.</i>";
+
+            $sendRes = self::apiRequest('sendMessage', [
+                'chat_id'                  => $chatId,
+                'message_thread_id'        => $threadId,
+                'text'                     => self::truncate(implode("\n", $lines), 3900),
+                'parse_mode'               => 'HTML',
+                'disable_web_page_preview' => true,
+                'disable_notification'     => true,
+                'reply_markup'             => self::buildSessionButtons($sessionId, $isHuman, ''),
+            ], 4);
+            if (!empty($sendRes['ok']) && !empty($sendRes['result']['message_id'])) {
+                self::recordMessageMap($chatId, (int)$sendRes['result']['message_id'], $threadId, $sessionId, $userId);
+            }
+        }
+
+        return $result;
     }
 
     private static function getOrCreateTopicThreadId(
@@ -438,9 +609,9 @@ class TelegramService
     public static function getAdminInfo(): array
     {
         $cfg = self::getConfig();
-        $meta = ['title' => '', 'type' => 'unknown', 'is_forum' => false];
+        $meta = ['title' => '', 'type' => 'unknown', 'is_forum' => false, 'can_manage_topics' => false];
         if ($cfg['bot_token'] !== '' && $cfg['chat_id'] !== '') {
-            $meta = self::loadChatMetaCache($cfg['chat_id'], false) ?? $meta;
+            $meta = self::loadChatMetaCache($cfg['chat_id'], false) ?? self::getChatMeta($cfg['chat_id'], false);
         }
 
         return [
@@ -450,6 +621,7 @@ class TelegramService
             'webhook_url'        => WebhookHelper::getBackendBaseUrl() . 'api/webhook/telegram',
             'webhook_secret_set' => $cfg['webhook_secret'] !== '',
             'is_forum'           => !empty($meta['is_forum']),
+            'can_manage_topics'  => !empty($meta['can_manage_topics']),
             'chat_title'         => (string)($meta['title'] ?? ''),
             'chat_type'          => (string)($meta['type'] ?? 'unknown'),
             'default_persona_id' => $cfg['chat_id'] !== '' ? self::getDefaultPersonaId($cfg['chat_id']) : null,
@@ -471,12 +643,18 @@ class TelegramService
         }
 
         $botUsername = $me['result']['username'] ?? 'bot';
-        $meta = ['title' => '', 'type' => 'unknown', 'is_forum' => false];
+        $meta = ['title' => '', 'type' => 'unknown', 'is_forum' => false, 'can_manage_topics' => false];
 
         if ($cfg['chat_id'] !== '') {
             $meta = self::getChatMeta($cfg['chat_id'], true);
             $platformName = self::getPlatformName();
-            $modeLabel = !empty($meta['is_forum']) ? 'Supergroup (Forum Topics Enabled ✅)' : ucfirst((string)($meta['type'] ?? 'chat'));
+            if (!empty($meta['is_forum']) && !empty($meta['can_manage_topics'])) {
+                $modeLabel = 'Supergroup — Auto-Threads Active ✅';
+            } elseif (!empty($meta['is_forum'])) {
+                $modeLabel = 'Supergroup (Topics ON) — ⚠️ Grant bot "Manage Topics" admin right for auto-threads!';
+            } else {
+                $modeLabel = ucfirst((string)($meta['type'] ?? 'chat')) . ' — ⚠️ Enable "Topics" in Group Settings for separate chat threads';
+            }
             $sendRes = self::apiRequest('sendMessage', [
                 'chat_id'                  => $cfg['chat_id'],
                 'text'                     => "<b>✅ {$platformName} Connected!</b>\nBot: @{$botUsername}\nChat Mode: {$modeLabel}\n\nSend /help to view admin commands.",
@@ -491,12 +669,14 @@ class TelegramService
         }
 
         Response::success([
-            'bot_username' => $botUsername,
-            'chat_id'      => $cfg['chat_id'],
-            'chat_title'   => $meta['title'] ?? '',
-            'chat_type'    => $meta['type'] ?? 'unknown',
-            'is_forum'     => !empty($meta['is_forum']),
-        ], 'Telegram connection verified.');
+            'bot_username'      => $botUsername,
+            'chat_id'           => $cfg['chat_id'],
+            'chat_title'        => $meta['title'] ?? '',
+            'chat_type'         => $meta['type'] ?? 'unknown',
+            'is_forum'          => !empty($meta['is_forum']),
+            'can_manage_topics' => !empty($meta['can_manage_topics']),
+            'message'           => 'Telegram connection verified.',
+        ]);
     }
 
     public static function detectChats(): void
@@ -581,23 +761,26 @@ class TelegramService
             ['command' => 'chats', 'description' => 'Active user & Andy AI chats'],
             ['command' => 'personas', 'description' => 'Select support persona for replies'],
             ['command' => 'join', 'description' => 'Take over current chat from Andy AI'],
-            ['command' => 'end', 'description' => 'End live chat & return to Andy AI'],
+            ['command' => 'ai', 'description' => 'Hand active chat back to Andy AI'],
+            ['command' => 'end', 'description' => 'Completely end & close chat session'],
             ['command' => 'info', 'description' => 'Show client balances, plan & KYC'],
             ['command' => 'help', 'description' => 'Show Telegram admin guide'],
         ];
         self::apiRequest('setMyCommands', ['commands' => $commands], 5);
 
-        $meta = ['title' => '', 'type' => 'unknown', 'is_forum' => false];
+        $meta = ['title' => '', 'type' => 'unknown', 'is_forum' => false, 'can_manage_topics' => false];
         if ($cfg['chat_id'] !== '') {
             $meta = self::getChatMeta($cfg['chat_id'], true);
         }
 
         Response::success([
-            'webhook_url' => $webhookUrl,
-            'is_forum'    => !empty($meta['is_forum']),
-            'chat_title'  => $meta['title'] ?? '',
-            'chat_type'   => $meta['type'] ?? 'unknown',
-        ], 'Telegram webhook & commands synced.');
+            'webhook_url'       => $webhookUrl,
+            'is_forum'          => !empty($meta['is_forum']),
+            'can_manage_topics' => !empty($meta['can_manage_topics']),
+            'chat_title'        => $meta['title'] ?? '',
+            'chat_type'         => $meta['type'] ?? 'unknown',
+            'message'           => 'Telegram webhook & commands synced.',
+        ]);
     }
 
     // ─────────────────────────────────────────────────
@@ -656,7 +839,7 @@ class TelegramService
             }
             $cleanDetails = trim(strip_tags($details));
             if ($cleanDetails !== '') {
-                $lines[] = self::escapeHtml(self::truncate($cleanDetails, 800));
+                $lines[] = self::formatPlainText(self::truncate($cleanDetails, 800));
             }
             if (!empty($meta['ip'])) {
                 $lines[] = "<i>IP: " . self::escapeHtml((string)$meta['ip']) . "</i>";
@@ -695,17 +878,104 @@ class TelegramService
         }
     }
 
-    private static function buildSessionButtons(int $sessionId, bool $isHuman = false): array
+    private static function setActiveDmSession(string $chatId, int $sessionId, ?int $userId = null): void
     {
-        $rows = [
-            [
-                ['text' => '👤 Select Persona & Join', 'callback_data' => "pick_persona:{$sessionId}"],
-                ['text' => 'ℹ️ Client Info', 'callback_data' => "client_info:{$sessionId}"],
-            ],
+        if ($sessionId <= 0) {
+            return;
+        }
+        try {
+            $conn = Database::ensureConnection();
+            self::ensureTables($conn);
+            $topicKey = '__active_dm_session__';
+            $title = 'Active DM Session';
+            $now = gmdate('Y-m-d H:i:s');
+            $stmt = $conn->prepare(
+                "INSERT INTO telegram_topics (chat_id, topic_key, thread_id, title, session_id, user_id, persona_id, is_closed, created_at, updated_at)
+                 VALUES (?, ?, 0, ?, ?, ?, NULL, 0, ?, ?)
+                 ON DUPLICATE KEY UPDATE session_id = VALUES(session_id), user_id = VALUES(user_id), is_closed = 0, updated_at = VALUES(updated_at)"
+            );
+            if ($stmt) {
+                $stmt->bind_param("sssiiss", $chatId, $topicKey, $title, $sessionId, $userId, $now, $now);
+                $stmt->execute();
+                $stmt->close();
+            }
+        } catch (\Throwable $e) {
+            error_log("TelegramService::setActiveDmSession error: " . $e->getMessage());
+        }
+    }
+
+    private static function clearActiveDmSession(string $chatId, ?int $onlyIfSessionId = null): void
+    {
+        try {
+            $conn = Database::ensureConnection();
+            self::ensureTables($conn);
+            $topicKey = '__active_dm_session__';
+            if ($onlyIfSessionId !== null && $onlyIfSessionId > 0) {
+                $stmt = $conn->prepare("DELETE FROM telegram_topics WHERE chat_id = ? AND topic_key = ? AND session_id = ?");
+                if ($stmt) {
+                    $stmt->bind_param("ssi", $chatId, $topicKey, $onlyIfSessionId);
+                    $stmt->execute();
+                    $stmt->close();
+                }
+            } else {
+                $stmt = $conn->prepare("DELETE FROM telegram_topics WHERE chat_id = ? AND topic_key = ?");
+                if ($stmt) {
+                    $stmt->bind_param("ss", $chatId, $topicKey);
+                    $stmt->execute();
+                    $stmt->close();
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log("TelegramService::clearActiveDmSession error: " . $e->getMessage());
+        }
+    }
+
+    private static function getActiveDmSession(string $chatId): int
+    {
+        try {
+            $conn = Database::ensureConnection();
+            self::ensureTables($conn);
+            $topicKey = '__active_dm_session__';
+            $stmt = $conn->prepare("SELECT session_id FROM telegram_topics WHERE chat_id = ? AND topic_key = ? AND session_id IS NOT NULL LIMIT 1");
+            if (!$stmt) return 0;
+            $stmt->bind_param("ss", $chatId, $topicKey);
+            $stmt->execute();
+            $row = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+            $sid = (int)($row['session_id'] ?? 0);
+            if ($sid <= 0) {
+                return 0;
+            }
+            $sess = ChatService::getSessionById($sid);
+            if ($sess && empty($sess['admin_ended']) && ($sess['handler_type'] ?? 'bot') === 'human') {
+                return $sid;
+            }
+            return 0;
+        } catch (\Throwable $e) {
+            return 0;
+        }
+    }
+
+    private static function buildSessionButtons(int $sessionId, bool $isHuman = false, string $topicUrl = ''): array
+    {
+        $rows = [];
+        if ($topicUrl !== '') {
+            $rows[] = [
+                ['text' => '💬 Open Chat Thread', 'url' => $topicUrl],
+            ];
+        }
+        $rows[] = [
+            ['text' => $isHuman ? '👤 Switch Persona' : '👤 Select Persona & Join', 'callback_data' => "pick_persona:{$sessionId}"],
+            ['text' => 'ℹ️ Client Info', 'callback_data' => "client_info:{$sessionId}"],
         ];
         if ($isHuman) {
             $rows[] = [
-                ['text' => '🤖 End / Return to Andy AI', 'callback_data' => "end_session:{$sessionId}"],
+                ['text' => '🤖 Return to Andy AI', 'callback_data' => "handback_bot:{$sessionId}"],
+                ['text' => '🛑 End Chat Completely', 'callback_data' => "end_session:{$sessionId}"],
+            ];
+        } else {
+            $rows[] = [
+                ['text' => '🛑 End Chat Completely', 'callback_data' => "end_session:{$sessionId}"],
             ];
         }
         return ['inline_keyboard' => $rows];
@@ -721,8 +991,8 @@ class TelegramService
             $sender = (string)($payload['sender'] ?? '');
             $meta = is_array($payload['metadata'] ?? null) ? $payload['metadata'] : [];
 
-            // Prevent echo loops when admin replies from Telegram
-            if ($sender === 'admin' && ($meta['source'] ?? '') === 'telegram') {
+            // Prevent echo loops when admin actions originate from Telegram
+            if (($sender === 'admin' || $sender === 'system') && ($meta['source'] ?? '') === 'telegram') {
                 return;
             }
 
@@ -760,6 +1030,29 @@ class TelegramService
             }
 
             $isHuman = (($session['handler_type'] ?? 'bot') === 'human');
+
+            if ($sender === 'system') {
+                $event = (string)($meta['event'] ?? '');
+                if ($event === 'agent_joined') {
+                    $pName = (string)($meta['persona_name'] ?? ($payload['persona_name'] ?? 'Support Agent'));
+                    $text = "🎧 <b>" . self::escapeHtml($pName) . "</b> joined <code>#S{$sessionId}</code> from Web CRM";
+                    $btnHuman = true;
+                } elseif ($event === 'handback_to_bot') {
+                    $text = "🤖 Handed <code>#S{$sessionId}</code> back to <b>Andy AI</b> from Web CRM";
+                    $btnHuman = false;
+                } else {
+                    $text = "ℹ️ " . self::formatPlainText(self::truncate((string)($payload['message'] ?? ''), 500)) . " • <code>#S{$sessionId}</code>";
+                    $btnHuman = $isHuman;
+                }
+                self::sendToTopic($topicKey, $topicTitle, $text, [
+                    'silent'       => true,
+                    'session_id'   => $sessionId,
+                    'user_id'      => $userId,
+                    'reply_markup' => self::buildSessionButtons($sessionId, $btnHuman),
+                ]);
+                return;
+            }
+
             $isDirectToAdmin = ($sender === 'user') && ($isHuman || $hasOpenEscalation);
             $silent = !$isDirectToAdmin;
 
@@ -774,7 +1067,7 @@ class TelegramService
                 $badge = 'ℹ️ <b>System</b>';
             }
 
-            $msgText = self::escapeHtml(self::truncate((string)($payload['message'] ?? ''), 2500));
+            $msgText = self::formatPlainText(self::truncate((string)($payload['message'] ?? ''), 2500));
             $lines = [
                 "{$badge} • <code>#S{$sessionId}</code>",
                 "<b>From:</b> " . self::escapeHtml($clientDisplay),
@@ -823,8 +1116,8 @@ class TelegramService
                 "<b>Session:</b> <code>#S{$sessionId}</code>",
                 "<b>Client:</b> " . self::escapeHtml($clientLabel),
                 "<b>Page:</b> " . self::escapeHtml((string)($escalation['page_context'] ?? 'Unknown')),
-                "<b>Reason:</b> " . self::escapeHtml((string)($escalation['reason'] ?? 'Assistance requested')),
-                "<b>Summary:</b> " . self::escapeHtml((string)($escalation['summary'] ?? '')),
+                "<b>Reason:</b> " . self::formatPlainText((string)($escalation['reason'] ?? 'Assistance requested')),
+                "<b>Summary:</b> " . self::formatPlainText((string)($escalation['summary'] ?? '')),
             ];
 
             $recent = array_slice($transcript, -3);
@@ -834,14 +1127,20 @@ class TelegramService
                 foreach ($recent as $m) {
                     $who = ($m['sender'] ?? 'user') === 'user' ? 'Client' : (($m['sender'] ?? '') === 'bot' ? 'Andy' : 'Agent');
                     $txt = self::truncate(trim((string)($m['message'] ?? '')), 180);
-                    $lines[] = "• <b>{$who}:</b> " . self::escapeHtml($txt);
+                    $lines[] = "• <b>{$who}:</b> " . self::formatPlainText($txt);
                 }
             }
 
-            $markup = self::buildSessionButtons($sessionId, false);
+            $topicUrl = '';
+            if (self::isForumReady($cfg['chat_id'])) {
+                $topicInfo = self::ensureSessionTopic($cfg['chat_id'], $sessionId, false);
+                $topicUrl = (string)($topicInfo['url'] ?? '');
+            }
+
+            $markup = self::buildSessionButtons($sessionId, false, $topicUrl);
             $html = implode("\n", $lines);
 
-            // 1. Audible alert in Escalations topic (swipe-replyable!)
+            // 1. Audible alert in Escalations topic (with 1-tap Open Chat Thread button!)
             self::sendToTopic('alerts_escalations', '🚨 Escalations & Support', $html, [
                 'silent'       => false,
                 'session_id'   => $sessionId,
@@ -850,13 +1149,13 @@ class TelegramService
             ]);
 
             // 2. Also ping inside the session's Forum Topic when Forum Topics are active
-            if (self::isForumGroup($cfg['chat_id'])) {
+            if ($topicUrl !== '' || self::isForumReady($cfg['chat_id'])) {
                 $shortName = mb_substr(explode(' (', $clientLabel)[0] ?: 'Client', 0, 32);
                 self::sendToTopic("chat_session_{$sessionId}", "💬 {$shortName} (#{$sessionId})", $html, [
                     'silent'       => false,
                     'session_id'   => $sessionId,
                     'user_id'      => $userId,
-                    'reply_markup' => $markup,
+                    'reply_markup' => self::buildSessionButtons($sessionId, false, ''),
                 ]);
             }
         } catch (\Throwable $e) {
@@ -926,7 +1225,12 @@ class TelegramService
         if (!empty($options['reply_to_message_id'])) {
             $params['reply_to_message_id'] = (int)$options['reply_to_message_id'];
         }
-        self::apiRequest('sendMessage', $params, 4);
+        $res = self::apiRequest('sendMessage', $params, 4);
+        $sessionId = isset($options['session_id']) ? (int)$options['session_id'] : 0;
+        $userId = isset($options['user_id']) ? (int)$options['user_id'] : null;
+        if (!empty($res['ok']) && $sessionId > 0 && !empty($res['result']['message_id'])) {
+            self::recordMessageMap($chatId, (int)$res['result']['message_id'], $threadId, $sessionId, $userId ?: null);
+        }
     }
 
     private static function handleCallbackQuery(array $cb, string $allowedChatId): void
@@ -935,6 +1239,7 @@ class TelegramService
         $data = (string)($cb['data'] ?? '');
         $msg = is_array($cb['message'] ?? null) ? $cb['message'] : [];
         $chatId = (string)($msg['chat']['id'] ?? '');
+        $chatType = (string)($msg['chat']['type'] ?? '');
         $threadId = isset($msg['message_thread_id']) ? (int)$msg['message_thread_id'] : null;
 
         if ($chatId !== $allowedChatId) {
@@ -958,23 +1263,57 @@ class TelegramService
                 self::apiRequest('answerCallbackQuery', ['callback_query_id' => $cbId, 'text' => 'Persona or session not found', 'show_alert' => true], 3);
                 return;
             }
+            if (!empty($session['admin_ended'])) {
+                self::apiRequest('answerCallbackQuery', ['callback_query_id' => $cbId, 'text' => "Session #S{$sessionId} has already ended.", 'show_alert' => true], 3);
+                self::sendReply($chatId, $threadId, "⚠️ Session <code>#S{$sessionId}</code> has already ended. Run /chats to open an active conversation.", ['silent' => true]);
+                return;
+            }
             $userId = !empty($session['user_id']) ? (int)$session['user_id'] : 0;
+            $topicInfo = self::ensureSessionTopic($chatId, $sessionId, true);
+            $targetThreadId = !empty($topicInfo['thread_id']) ? (int)$topicInfo['thread_id'] : $threadId;
+            $topicUrl = (string)($topicInfo['url'] ?? '');
+
             self::setSessionPersona($chatId, $sessionId, $personaId, $userId ?: null);
-            ChatService::adminJoinSession($sessionId, $userId, $personaId, 0);
+            ChatService::adminJoinSession($sessionId, $userId, $personaId, 0, 'telegram');
+            if ($chatType === 'private') {
+                self::setActiveDmSession($chatId, $sessionId, $userId ?: null);
+            }
 
             self::apiRequest('answerCallbackQuery', [
                 'callback_query_id' => $cbId,
                 'text'              => "Joined #S{$sessionId} as {$persona['name']}",
             ], 3);
+
+            $joinedHint = ($targetThreadId !== null && $targetThreadId > 0 && !empty($topicInfo['thread_id']))
+                ? "Andy AI is now paused. Reply directly in this thread to message the user."
+                : ($chatType === 'private'
+                    ? "Andy AI is now paused. Type your reply directly or swipe-reply to any message from this user."
+                    : "Andy AI is now paused. Swipe-reply to any message from this user to respond.");
             self::sendReply(
                 $chatId,
-                $threadId,
-                "✅ Joined <code>#S{$sessionId}</code> as <b>" . self::escapeHtml($persona['name']) . "</b> (" . self::escapeHtml($persona['role']) . ").\nAndy AI is now paused for this chat. Reply here" . (self::isForumGroup($chatId) ? " in this topic" : " to a message or start with <code>#S{$sessionId} </code>") . " to message the user.",
+                $targetThreadId,
+                "✅ Joined #S{$sessionId} as <b>" . self::escapeHtml($persona['name']) . "</b> (" . self::escapeHtml($persona['role']) . ").\n{$joinedHint}",
                 [
                     'silent'       => true,
-                    'reply_markup' => self::buildSessionButtons($sessionId, true),
+                    'session_id'   => $sessionId,
+                    'user_id'      => $userId,
+                    'reply_markup' => self::buildSessionButtons($sessionId, true, ''),
                 ]
             );
+
+            if ($topicUrl !== '' && (int)($threadId ?? 0) !== (int)$targetThreadId) {
+                self::sendReply(
+                    $chatId,
+                    $threadId,
+                    "✅ Joined #S{$sessionId} as <b>" . self::escapeHtml($persona['name']) . "</b>. Tap below to open the chat thread:",
+                    [
+                        'silent'       => true,
+                        'session_id'   => $sessionId,
+                        'user_id'      => $userId,
+                        'reply_markup' => ['inline_keyboard' => [[['text' => '💬 Open Chat Thread', 'url' => $topicUrl]]]],
+                    ]
+                );
+            }
             return;
         }
 
@@ -998,10 +1337,17 @@ class TelegramService
             return;
         }
 
+        if (preg_match('/^handback_bot:(\d+)$/', $data, $m)) {
+            $sessionId = (int)$m[1];
+            self::handbackSessionToAndy($chatId, $threadId, $sessionId);
+            self::apiRequest('answerCallbackQuery', ['callback_query_id' => $cbId, 'text' => "Returned #S{$sessionId} to Andy AI"], 3);
+            return;
+        }
+
         if (preg_match('/^end_session:(\d+)$/', $data, $m)) {
             $sessionId = (int)$m[1];
             self::endSessionFromTelegram($chatId, $threadId, $sessionId);
-            self::apiRequest('answerCallbackQuery', ['callback_query_id' => $cbId, 'text' => "Session #S{$sessionId} ended"], 3);
+            self::apiRequest('answerCallbackQuery', ['callback_query_id' => $cbId, 'text' => "Session #S{$sessionId} ended completely"], 3);
             return;
         }
 
@@ -1015,8 +1361,34 @@ class TelegramService
         }
 
         $chatId = (string)($msg['chat']['id'] ?? '');
+        $chatType = (string)($msg['chat']['type'] ?? '');
         if ($chatId !== $allowedChatId) {
             return;
+        }
+
+        // Auto-handle Telegram upgrading a regular group to a Supergroup (when Topics are turned ON)
+        if (!empty($msg['migrate_to_chat_id'])) {
+            $newChatId = (string)$msg['migrate_to_chat_id'];
+            ApiKeysService::setEnvValue('TELEGRAM_CHAT_ID', $newChatId);
+            $newMeta = self::getChatMeta($newChatId, true);
+            $modeNote = !empty($newMeta['is_forum']) && !empty($newMeta['can_manage_topics'])
+                ? 'Auto-Threads are now active ✅'
+                : 'Make sure Topics are ON and the bot has "Manage Topics" admin permission.';
+            self::sendReply(
+                $newChatId,
+                null,
+                "<b>✅ Group upgraded to Supergroup!</b>\nUpdated saved Chat ID automatically to <code>{$newChatId}</code>.\n{$modeNote}",
+                ['silent' => true]
+            );
+            return;
+        }
+
+        // Refresh chat meta cache immediately if Telegram indicates this group now has Topics
+        if (!empty($msg['chat']['is_forum']) || !empty($msg['message_thread_id'])) {
+            $cachedMeta = self::loadChatMetaCache($chatId, false);
+            if ($cachedMeta === null || empty($cachedMeta['is_forum'])) {
+                self::getChatMeta($chatId, true);
+            }
         }
 
         $text = trim((string)($msg['text'] ?? ($msg['caption'] ?? '')));
@@ -1026,6 +1398,7 @@ class TelegramService
 
         $threadId = isset($msg['message_thread_id']) ? (int)$msg['message_thread_id'] : null;
         $replyToId = isset($msg['reply_to_message']['message_id']) ? (int)$msg['reply_to_message']['message_id'] : null;
+        $replyToText = (string)($msg['reply_to_message']['text'] ?? ($msg['reply_to_message']['caption'] ?? ''));
         $msgId = isset($msg['message_id']) ? (int)$msg['message_id'] : null;
 
         // Slash commands (support /cmd@BotUsername)
@@ -1046,11 +1419,11 @@ class TelegramService
                     return;
                 case '/personas':
                 case '/persona':
-                    $sid = ctype_digit($arg) ? (int)$arg : self::resolveSessionId($chatId, $threadId, $replyToId, $text)['session_id'];
+                    $sid = ctype_digit($arg) ? (int)$arg : self::resolveSessionId($chatId, $threadId, $replyToId, $text, $replyToText, $chatType)['session_id'];
                     self::sendPersonaPicker($chatId, $threadId, $sid);
                     return;
                 case '/join':
-                    $sid = ctype_digit($arg) ? (int)$arg : self::resolveSessionId($chatId, $threadId, $replyToId, $text)['session_id'];
+                    $sid = ctype_digit($arg) ? (int)$arg : self::resolveSessionId($chatId, $threadId, $replyToId, $text, $replyToText, $chatType)['session_id'];
                     if ($sid <= 0) {
                         self::sendReply($chatId, $threadId, "Open a chat topic, swipe-reply to a chat message, or use <code>/join 123</code>.", ['silent' => true]);
                         return;
@@ -1060,18 +1433,45 @@ class TelegramService
                         self::sendReply($chatId, $threadId, "Session <code>#S{$sid}</code> not found.", ['silent' => true]);
                         return;
                     }
+                    if (!empty($session['admin_ended'])) {
+                        self::sendReply($chatId, $threadId, "⚠️ Session <code>#S{$sid}</code> has already ended. Run /chats to open an active conversation.", ['silent' => true]);
+                        return;
+                    }
                     $userId = !empty($session['user_id']) ? (int)$session['user_id'] : 0;
+                    $topicInfo = self::ensureSessionTopic($chatId, $sid, true);
+                    $targetThreadId = !empty($topicInfo['thread_id']) ? (int)$topicInfo['thread_id'] : $threadId;
+                    $topicUrl = (string)($topicInfo['url'] ?? '');
                     $personaId = self::resolvePersonaForSession($chatId, $sid, $userId, $session);
-                    $join = ChatService::adminJoinSession($sid, $userId, $personaId, 0);
+                    $join = ChatService::adminJoinSession($sid, $userId, $personaId, 0, 'telegram');
+                    if ($chatType === 'private') {
+                        self::setActiveDmSession($chatId, $sid, $userId ?: null);
+                    }
                     $persona = ChatService::getPersonaById((int)$join['persona_id']);
-                    self::sendReply($chatId, $threadId, "✅ Took over <code>#S{$sid}</code> as <b>" . self::escapeHtml($persona['name'] ?? 'Support Agent') . "</b>. Andy AI is paused.", [
+                    self::sendReply($chatId, $targetThreadId, "✅ Took over #S{$sid} as <b>" . self::escapeHtml($persona['name'] ?? 'Support Agent') . "</b>. Andy AI is paused.", [
                         'silent'       => true,
-                        'reply_markup' => self::buildSessionButtons($sid, true),
+                        'session_id'   => $sid,
+                        'user_id'      => $userId,
+                        'reply_markup' => self::buildSessionButtons($sid, true, ''),
                     ]);
+                    if ($topicUrl !== '' && (int)($threadId ?? 0) !== (int)$targetThreadId) {
+                        self::sendReply($chatId, $threadId, "✅ Took over #S{$sid}. Tap below to open the thread:", [
+                            'silent'       => true,
+                            'session_id'   => $sid,
+                            'user_id'      => $userId,
+                            'reply_markup' => ['inline_keyboard' => [[['text' => '💬 Open Chat Thread', 'url' => $topicUrl]]]],
+                        ]);
+                    }
+                    return;
+                case '/ai':
+                    $sid = ctype_digit($arg) ? (int)$arg : self::resolveSessionId($chatId, $threadId, $replyToId, $text, $replyToText, $chatType)['session_id'];
+                    if ($sid <= 0) {
+                        self::sendReply($chatId, $threadId, "Open a chat topic, swipe-reply to a chat message, or use <code>/ai 123</code>.", ['silent' => true]);
+                        return;
+                    }
+                    self::handbackSessionToAndy($chatId, $threadId, $sid);
                     return;
                 case '/end':
-                case '/ai':
-                    $sid = ctype_digit($arg) ? (int)$arg : self::resolveSessionId($chatId, $threadId, $replyToId, $text)['session_id'];
+                    $sid = ctype_digit($arg) ? (int)$arg : self::resolveSessionId($chatId, $threadId, $replyToId, $text, $replyToText, $chatType)['session_id'];
                     if ($sid <= 0) {
                         self::sendReply($chatId, $threadId, "Open a chat topic, swipe-reply to a chat message, or use <code>/end 123</code>.", ['silent' => true]);
                         return;
@@ -1079,7 +1479,7 @@ class TelegramService
                     self::endSessionFromTelegram($chatId, $threadId, $sid);
                     return;
                 case '/info':
-                    $sid = ctype_digit($arg) ? (int)$arg : self::resolveSessionId($chatId, $threadId, $replyToId, $text)['session_id'];
+                    $sid = ctype_digit($arg) ? (int)$arg : self::resolveSessionId($chatId, $threadId, $replyToId, $text, $replyToText, $chatType)['session_id'];
                     if ($sid <= 0) {
                         self::sendReply($chatId, $threadId, "Open a chat topic, swipe-reply to a chat message, or use <code>/info 123</code>.", ['silent' => true]);
                         return;
@@ -1096,7 +1496,7 @@ class TelegramService
         }
 
         // Non-command message: check if it maps to a live chat session
-        $resolved = self::resolveSessionId($chatId, $threadId, $replyToId, $text);
+        $resolved = self::resolveSessionId($chatId, $threadId, $replyToId, $text, $replyToText, $chatType);
         $sessionId = $resolved['session_id'];
         $cleanText = $resolved['clean_text'];
 
@@ -1109,35 +1509,59 @@ class TelegramService
         if (!$session) {
             return;
         }
+        if (!empty($session['admin_ended'])) {
+            self::sendReply($chatId, $threadId, "⚠️ Session <code>#S{$sessionId}</code> has already ended. Check /chats for active sessions.", ['silent' => true]);
+            return;
+        }
 
         $userId = !empty($session['user_id']) ? (int)$session['user_id'] : 0;
         $personaId = self::resolvePersonaForSession($chatId, $sessionId, $userId, $session);
 
-        $join = ChatService::adminJoinSession($sessionId, $userId, $personaId, 0);
+        $join = ChatService::adminJoinSession($sessionId, $userId, $personaId, 0, 'telegram');
+        if ($chatType === 'private') {
+            self::setActiveDmSession($chatId, $sessionId, $userId ?: null);
+        }
         $resolvedPersonaId = (int)$join['persona_id'];
         $wasBot = (($join['previous_handler'] ?? 'bot') === 'bot');
 
         $saved = ChatService::sendMessage($userId, $resolvedPersonaId, 'admin', $cleanText, $sessionId, ['source' => 'telegram']);
+        $saved['handler_type'] = 'human';
         $saved['priority_takeover'] = true;
         $saved['previous_handler'] = $join['previous_handler'];
         $saved['was_user_closed'] = $join['was_user_closed'];
-        if ($userId > 0) {
-            $saved['history'] = ChatService::getSessionMessages($sessionId, 120);
-        }
+        $saved['history'] = ChatService::getSessionMessages($sessionId, 120);
 
         WebSocketNotificationQueue::queueChatMessage($saved);
+
+        // Immediate non-blocking visual confirmation on admin's message in Telegram
+        if ($msgId !== null && $msgId > 0) {
+            self::apiRequest('setMessageReaction', [
+                'chat_id'    => $chatId,
+                'message_id' => $msgId,
+                'reaction'   => [['type' => 'emoji', 'emoji' => '👍']],
+            ], 3);
+        }
 
         if ($wasBot) {
             $personaName = (string)($saved['persona_name'] ?? 'Support Agent');
             self::sendReply($chatId, $threadId, "✅ Sent as <b>" . self::escapeHtml($personaName) . "</b> (took over from Andy AI) → <code>#S{$sessionId}</code>", [
                 'silent'              => true,
                 'reply_to_message_id' => $msgId,
+                'session_id'          => $sessionId,
+                'user_id'             => $userId,
+                'reply_markup'        => self::buildSessionButtons($sessionId, true, ''),
             ]);
         }
     }
 
-    private static function resolveSessionId(string $chatId, ?int $threadId, ?int $replyToId, string $text): array
-    {
+    private static function resolveSessionId(
+        string $chatId,
+        ?int $threadId,
+        ?int $replyToId,
+        string $text,
+        string $replyToText = '',
+        string $chatType = ''
+    ): array {
         $conn = Database::ensureConnection();
         self::ensureTables($conn);
 
@@ -1169,9 +1593,22 @@ class TelegramService
             }
         }
 
+        // 2b. Check "#S123" inside the message being replied to
+        if ($replyToText !== '' && preg_match('/#S(\d+)\b/i', $replyToText, $rm)) {
+            return ['session_id' => (int)$rm[1], 'clean_text' => $text];
+        }
+
         // 3. Check explicit "#S123 message" or "#123 message" prefix
         if (preg_match('/^#S?(\d+)\s+(.+)$/is', $text, $m)) {
             return ['session_id' => (int)$m[1], 'clean_text' => trim($m[2])];
+        }
+
+        // 4. Private DM fallback: use last joined active session
+        if ($chatType === 'private') {
+            $dmSid = self::getActiveDmSession($chatId);
+            if ($dmSid > 0) {
+                return ['session_id' => $dmSid, 'clean_text' => $text];
+            }
         }
 
         return ['session_id' => 0, 'clean_text' => $text];
@@ -1216,8 +1653,38 @@ class TelegramService
 
         self::sendReply($chatId, $threadId, $header, [
             'silent'       => true,
+            'session_id'   => $sessionId,
             'reply_markup' => ['inline_keyboard' => $buttons],
         ]);
+    }
+
+    private static function handbackSessionToAndy(string $chatId, ?int $threadId, int $sessionId): void
+    {
+        $session = ChatService::getSessionById($sessionId);
+        if (!$session) {
+            self::sendReply($chatId, $threadId, "Session <code>#S{$sessionId}</code> not found.", ['silent' => true]);
+            return;
+        }
+        if (!empty($session['admin_ended'])) {
+            self::sendReply($chatId, $threadId, "⚠️ Session <code>#S{$sessionId}</code> is already ended.", ['silent' => true]);
+            return;
+        }
+
+        $userId = !empty($session['user_id']) ? (int)$session['user_id'] : 0;
+        ChatService::adminHandbackToAndy($sessionId, $userId, 0, 'telegram');
+        self::clearActiveDmSession($chatId, $sessionId);
+
+        self::sendReply(
+            $chatId,
+            $threadId,
+            "🤖 Handed <code>#S{$sessionId}</code> back to <b>Andy AI</b>. Chat history is preserved and Andy will handle the client's next message.",
+            [
+                'silent'       => true,
+                'session_id'   => $sessionId,
+                'user_id'      => $userId,
+                'reply_markup' => self::buildSessionButtons($sessionId, false, ''),
+            ]
+        );
     }
 
     private static function endSessionFromTelegram(string $chatId, ?int $threadId, int $sessionId): void
@@ -1232,6 +1699,9 @@ class TelegramService
         $personaId = (int)($session['persona_id'] ?? 0);
         $ended = ChatService::adminEndSession($sessionId, $userId, $personaId);
         WebSocketNotificationQueue::queueChatEnded($ended);
+        self::clearActiveDmSession($chatId, $sessionId);
+
+        $storedThreadId = self::getStoredSessionThreadId($chatId, $sessionId);
 
         $conn = Database::ensureConnection();
         self::ensureTables($conn);
@@ -1243,7 +1713,18 @@ class TelegramService
             $stmt->close();
         }
 
-        self::sendReply($chatId, $threadId, "🤖 Session <code>#S{$sessionId}</code> ended. User chat has been reset for Andy AI.", ['silent' => true]);
+        if ($storedThreadId && $storedThreadId > 0 && self::isForumReady($chatId)) {
+            self::apiRequest('closeForumTopic', [
+                'chat_id'           => $chatId,
+                'message_thread_id' => $storedThreadId,
+            ], 3);
+        }
+
+        self::sendReply($chatId, $threadId, "🛑 Session <code>#S{$sessionId}</code> completely ended. The user's chat has been closed and reset.", [
+            'silent'     => true,
+            'session_id' => $sessionId,
+            'user_id'    => $userId,
+        ]);
     }
 
     private static function sendClientInfo(string $chatId, ?int $threadId, int $sessionId): void
@@ -1262,7 +1743,10 @@ class TelegramService
                 "<b>Page:</b> " . self::escapeHtml((string)($session['last_page'] ?? 'Unknown')),
                 "<b>Handler:</b> " . strtoupper((string)($session['handler_type'] ?? 'bot')),
             ];
-            self::sendReply($chatId, $threadId, implode("\n", $lines), ['silent' => true]);
+            self::sendReply($chatId, $threadId, implode("\n", $lines), [
+                'silent'     => true,
+                'session_id' => $sessionId,
+            ]);
             return;
         }
 
@@ -1290,6 +1774,8 @@ class TelegramService
         ];
         self::sendReply($chatId, $threadId, implode("\n", $lines), [
             'silent'       => true,
+            'session_id'   => $sessionId,
+            'user_id'      => (int)$session['user_id'],
             'reply_markup' => self::buildSessionButtons($sessionId, ($session['handler_type'] ?? 'bot') === 'human'),
         ]);
     }
@@ -1298,8 +1784,8 @@ class TelegramService
     {
         $conn = Database::ensureConnection();
         $usersCount = (int)($conn->query("SELECT COUNT(*) AS c FROM users WHERE role = 'user'")->fetch_assoc()['c'] ?? 0);
-        $depRow = @$conn->query("SELECT COUNT(*) AS c, COALESCE(SUM(amount),0) AS s FROM payments WHERE status = 'pending'")?->fetch_assoc() ?: ['c' => 0, 's' => 0];
-        $wdRow = @$conn->query("SELECT COUNT(*) AS c, COALESCE(SUM(amount),0) AS s FROM pending_withdrawals WHERE status = 'pending'")?->fetch_assoc() ?: ['c' => 0, 's' => 0];
+        $depRow = @$conn->query("SELECT COUNT(*) AS c, COALESCE(SUM(amount),0) AS s FROM payments WHERE status = 'pending' AND type = 'credit'")?->fetch_assoc() ?: ['c' => 0, 's' => 0];
+        $wdRow = @$conn->query("SELECT COUNT(*) AS c, COALESCE(SUM(amount),0) AS s FROM pending_withdrawals")?->fetch_assoc() ?: ['c' => 0, 's' => 0];
         $kycCount = (int)(@$conn->query("SELECT COUNT(*) AS c FROM users WHERE (poi_submitted_at IS NOT NULL AND poi_status = 'unverified') OR (poa_submitted_at IS NOT NULL AND poa_status = 'unverified')")?->fetch_assoc()['c'] ?? 0);
         $escCount = (int)(@$conn->query("SELECT COUNT(*) AS c FROM chat_escalations WHERE status IN ('open','claimed')")?->fetch_assoc()['c'] ?? 0);
         $chatCount = (int)(@$conn->query("SELECT COUNT(*) AS c FROM chat_sessions WHERE admin_ended = 0")?->fetch_assoc()['c'] ?? 0);
@@ -1322,7 +1808,7 @@ class TelegramService
         $conn = Database::ensureConnection();
         $lines = ["<b>⏳ Pending Admin Queue</b>"];
 
-        $deps = @$conn->query("SELECT p.id, p.amount, p.method, u.email FROM payments p LEFT JOIN users u ON u.id = p.user_id WHERE p.status = 'pending' ORDER BY p.id DESC LIMIT 8");
+        $deps = @$conn->query("SELECT p.id, p.amount, p.method, u.email FROM payments p LEFT JOIN users u ON u.id = p.user_id WHERE p.status = 'pending' AND p.type = 'credit' ORDER BY p.id DESC LIMIT 8");
         $depLines = [];
         if ($deps) {
             while ($r = $deps->fetch_assoc()) {
@@ -1331,11 +1817,20 @@ class TelegramService
         }
         $lines[] = "\n<b>Deposits (" . count($depLines) . "):</b>\n" . (empty($depLines) ? 'None' : implode("\n", $depLines));
 
-        $wds = @$conn->query("SELECT w.id, w.amount, w.method, u.email FROM pending_withdrawals w LEFT JOIN users u ON u.id = w.user_id WHERE w.status = 'pending' ORDER BY w.id DESC LIMIT 8");
+        $wds = @$conn->query("SELECT w.id, w.amount, w.coin, w.network, w.bank_name, w.upi_id, u.email FROM pending_withdrawals w LEFT JOIN users u ON u.id = w.user_id ORDER BY w.id DESC LIMIT 8");
         $wdLines = [];
         if ($wds) {
             while ($r = $wds->fetch_assoc()) {
-                $wdLines[] = "• $" . number_format((float)$r['amount'], 2) . " ({$r['method']}) — " . self::escapeHtml((string)($r['email'] ?? 'User'));
+                $methodParts = [];
+                if (!empty($r['coin'])) {
+                    $methodParts[] = strtoupper((string)$r['coin']) . (!empty($r['network']) ? ' ' . $r['network'] : '');
+                } elseif (!empty($r['bank_name'])) {
+                    $methodParts[] = (string)$r['bank_name'];
+                } elseif (!empty($r['upi_id'])) {
+                    $methodParts[] = 'UPI';
+                }
+                $methodLabel = !empty($methodParts) ? implode(' ', $methodParts) : 'Withdrawal';
+                $wdLines[] = "• $" . number_format((float)$r['amount'], 2) . " (" . self::escapeHtml($methodLabel) . ") — " . self::escapeHtml((string)($r['email'] ?? 'User'));
             }
         }
         $lines[] = "\n<b>Withdrawals (" . count($wdLines) . "):</b>\n" . (empty($wdLines) ? 'None' : implode("\n", $wdLines));
@@ -1357,24 +1852,48 @@ class TelegramService
 
     private static function sendActiveChats(string $chatId, ?int $threadId): void
     {
-        $convs = ChatService::getAdminConversations(10);
+        $convs = ChatService::getAdminConversations(8);
         if (empty($convs)) {
             self::sendReply($chatId, $threadId, "No active chats right now.", ['silent' => true]);
             return;
         }
 
+        $meta = self::getChatMeta($chatId, false);
+        $forumReady = !empty($meta['is_forum']) && !empty($meta['can_manage_topics']);
+
         $lines = ["<b>💬 Active Conversations (" . count($convs) . ")</b>"];
+        if (!$forumReady) {
+            if (empty($meta['is_forum'])) {
+                $lines[] = "<i>⚠️ Auto-threads are OFF because Topics are not enabled in this Telegram group.\nTo enable separate threads: Group Info → Edit → Topics ON (and give bot Admin → Manage Topics).</i>";
+            } else {
+                $lines[] = "<i>⚠️ Topics are ON, but the bot needs the \"Manage Topics\" admin permission to auto-create chat threads.</i>";
+            }
+            $lines[] = "<i>Meanwhile, tap a chat below or swipe-reply to any user message.</i>";
+        } else {
+            $lines[] = "<i>Tap \"Open\" to jump directly into each user's thread:</i>";
+        }
+
         $buttons = [];
         foreach ($convs as $c) {
             $sid = (int)$c['session_id'];
             $who = trim(($c['first_name'] ?? '') . ' ' . ($c['last_name'] ?? '')) ?: ($c['email'] ?? "Session #{$sid}");
+            $shortWho = mb_substr($who, 0, 18);
             $mode = ($c['handler_type'] ?? 'bot') === 'human' ? '🎧 Human' : (!empty($c['escalation_id']) ? '🚨 Escalated' : '🤖 Andy');
             $snippet = self::truncate(trim((string)($c['last_message'] ?? '')), 70);
-            $lines[] = "• <code>#S{$sid}</code> <b>" . self::escapeHtml($who) . "</b> [{$mode}]\n  " . self::escapeHtml($snippet);
-            $buttons[] = [
-                ['text' => mb_substr("👤 Persona #S{$sid}", 0, 30), 'callback_data' => "pick_persona:{$sid}"],
-                ['text' => "ℹ️ #S{$sid}", 'callback_data' => "client_info:{$sid}"],
-            ];
+            $lines[] = "\n• <b>" . self::escapeHtml($who) . "</b> (#S{$sid}) [{$mode}]\n  " . self::formatPlainText($snippet);
+
+            $rowBtns = [];
+            if ($forumReady) {
+                $topicInfo = self::ensureSessionTopic($chatId, $sid, true);
+                if (!empty($topicInfo['url'])) {
+                    $rowBtns[] = ['text' => "💬 Open {$shortWho}", 'url' => $topicInfo['url']];
+                }
+            }
+            $rowBtns[] = ['text' => "👤 Persona ({$shortWho})", 'callback_data' => "pick_persona:{$sid}"];
+            if (!$forumReady) {
+                $rowBtns[] = ['text' => "ℹ️ Info", 'callback_data' => "client_info:{$sid}"];
+            }
+            $buttons[] = $rowBtns;
         }
 
         self::sendReply($chatId, $threadId, implode("\n", $lines), [
@@ -1392,7 +1911,8 @@ class TelegramService
             "/chats — Active user & Andy AI conversations",
             "/personas — Pick default persona (or session persona in a topic)",
             "/join [id] — Take over a chat from Andy AI",
-            "/end [id] — End live chat & hand back to Andy AI",
+            "/ai [id] — Hand chat back to Andy AI (keeps history)",
+            "/end [id] — Completely end & close chat session",
             "/info [id] — View client wallet, plan & KYC status",
             "/help — Show this help",
             "",

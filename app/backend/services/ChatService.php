@@ -329,7 +329,11 @@ class ChatService {
 
     public static function formatMessageRow(array $row): array {
         $sender = (string)($row['sender'] ?? 'user');
+        $meta = isset($row['metadata']) && is_string($row['metadata'])
+            ? self::decodeMetadata($row['metadata'])
+            : ($row['metadata'] ?? null);
         $isBot = ($sender === 'bot');
+        $isSystemBot = ($sender === 'system' && (int)($row['persona_id'] ?? 0) === 0);
 
         return [
             'id'             => (int)$row['id'],
@@ -338,17 +342,27 @@ class ChatService {
             'persona_id'     => (int)($row['persona_id'] ?? 0),
             'sender'         => $sender,
             'message'        => $row['message'],
-            'metadata'       => isset($row['metadata']) && is_string($row['metadata'])
-                ? self::decodeMetadata($row['metadata'])
-                : ($row['metadata'] ?? null),
+            'metadata'       => $meta,
             'created_at'     => $row['created_at'],
             'created_at_iso' => self::formatIsoTimestamp($row['created_at']),
             'is_read'        => (int)($row['is_read'] ?? 0),
             'read_at'        => $row['read_at'] ?? null,
             'is_ended'       => (int)($row['is_ended'] ?? 0),
-            'persona_name'   => $isBot ? 'Andy' : ($row['persona_name'] ?? 'Support Agent'),
-            'persona_role'   => $isBot ? 'AI Support Assistant' : ($row['persona_role'] ?? 'Customer Representative'),
-            'persona_avatar' => $isBot ? 'static/images/suzi-avatar-nc.svg' : ($row['persona_avatar'] ?? null),
+            'persona_name'   => $isBot
+                ? 'Andy'
+                : ($isSystemBot
+                    ? ($meta['persona_name'] ?? 'Andy')
+                    : ($row['persona_name'] ?? ($meta['persona_name'] ?? 'Support Agent'))),
+            'persona_role'   => $isBot
+                ? 'AI Support Assistant'
+                : ($isSystemBot
+                    ? ($meta['persona_role'] ?? 'AI Support Assistant')
+                    : ($row['persona_role'] ?? ($meta['persona_role'] ?? 'Customer Representative'))),
+            'persona_avatar' => $isBot
+                ? 'static/images/suzi-avatar-nc.svg'
+                : ($isSystemBot
+                    ? ($meta['persona_avatar'] ?? 'static/images/suzi-avatar-nc.svg')
+                    : ($row['persona_avatar'] ?? ($meta['persona_avatar'] ?? null))),
         ];
     }
 
@@ -585,15 +599,19 @@ class ChatService {
 
     /**
      * Admin claims / replies on a session -> switches handler to human persona, clears user_closed=0
-     * for high-priority takeover on the user's screen, and marks escalations claimed.
+     * for high-priority takeover on the user's screen, marks escalations claimed, and persists an
+     * agent_joined system event whenever the speaker changes.
      */
-    public static function adminJoinSession(int $sessionId, int $userId, int $personaId, int $adminId = 0): array {
+    public static function adminJoinSession(int $sessionId, int $userId, int $personaId, int $adminId = 0, string $source = 'web', bool $queueWs = true): array {
         $conn = Database::ensureConnection();
         $resolvedPersonaId = self::resolveActivePersonaId($userId, $personaId);
 
         $session = null;
         if ($sessionId > 0) {
             $session = self::getSessionById($sessionId);
+            if ($session && !empty($session['admin_ended'])) {
+                throw new Exception("Session #{$sessionId} has already ended.");
+            }
         }
         if (!$session && $userId > 0) {
             // Prefer most recently active non-ended session for that user (even if user_closed=1!)
@@ -617,7 +635,13 @@ class ChatService {
             $session = self::getSessionById((int)$conn->insert_id);
         }
 
+        $resolvedSessionId = (int)$session['id'];
+        $resolvedUserId = !empty($session['user_id']) ? (int)$session['user_id'] : $userId;
         $previousHandler = $session['handler_type'] ?? 'bot';
+        $previousPersonaId = (int)($session['persona_id'] ?? 0);
+        $previousSpeakerName = ($previousHandler === 'human' && $previousPersonaId > 0)
+            ? (string)($session['persona_name'] ?: 'Support Agent')
+            : 'Andy';
         $wasUserClosed = !empty($session['user_closed']);
 
         $up = $conn->prepare("
@@ -629,34 +653,202 @@ class ChatService {
                 last_message_at = NOW()
             WHERE id = ?
         ");
-        $up->bind_param("ii", $resolvedPersonaId, $session['id']);
+        $up->bind_param("ii", $resolvedPersonaId, $resolvedSessionId);
         $up->execute();
 
-        if ($userId > 0) {
+        if ($resolvedUserId > 0) {
             $closeOthers = $conn->prepare("
                 UPDATE chat_sessions
                 SET user_closed = 1, user_closed_at = COALESCE(user_closed_at, NOW())
                 WHERE user_id = ? AND id != ? AND admin_ended = 0 AND user_closed = 0
             ");
             if ($closeOthers) {
-                $sidInt = (int)$session['id'];
-                $closeOthers->bind_param("ii", $userId, $sidInt);
+                $closeOthers->bind_param("ii", $resolvedUserId, $resolvedSessionId);
                 $closeOthers->execute();
             }
         }
 
-        self::claimEscalation((int)$session['id'], $adminId, $resolvedPersonaId);
+        self::claimEscalation($resolvedSessionId, $adminId, $resolvedPersonaId);
 
-        $updatedSession = self::getSessionById((int)$session['id']);
+        $speakerChanged = ($previousHandler !== 'human') || ($previousPersonaId !== $resolvedPersonaId);
+        $persona = self::getPersonaById($resolvedPersonaId) ?? [
+            'id'     => $resolvedPersonaId,
+            'name'   => 'Support Agent',
+            'role'   => 'Customer Representative',
+            'avatar' => null,
+        ];
+
+        $joinMessage = null;
+        if ($speakerChanged) {
+            $joinMessage = self::sendMessage(
+                $resolvedUserId,
+                $resolvedPersonaId,
+                'system',
+                "{$persona['name']} joined the chat",
+                $resolvedSessionId,
+                [
+                    'event'                 => 'agent_joined',
+                    'handler_type'          => 'human',
+                    'persona_id'            => $resolvedPersonaId,
+                    'persona_name'          => $persona['name'],
+                    'persona_role'          => $persona['role'],
+                    'persona_avatar'        => $persona['avatar'] ?? null,
+                    'previous_handler'      => $previousHandler,
+                    'previous_speaker_name' => $previousSpeakerName,
+                    'source'                => $source,
+                ]
+            );
+        }
+
+        $updatedSession = self::getSessionById($resolvedSessionId);
+        $fullHistory = self::getSessionMessages($resolvedSessionId, 120);
+
+        if ($queueWs && $joinMessage !== null) {
+            require_once __DIR__ . '/WebSocketNotificationQueue.php';
+            WebSocketNotificationQueue::queueChatMessage(array_merge($joinMessage, [
+                'handler_type'      => 'human',
+                'priority_takeover' => true,
+                'previous_handler'  => $previousHandler,
+                'was_user_closed'   => $wasUserClosed,
+                'history'           => $fullHistory,
+            ]));
+        }
+
         $payload = [
             'session'          => $updatedSession,
             'persona_id'       => $resolvedPersonaId,
             'previous_handler' => $previousHandler,
             'was_user_closed'  => $wasUserClosed,
+            'join_message'     => $joinMessage,
+            'history'          => $fullHistory,
         ];
         if (class_exists('HookManager')) {
             HookManager::doAction('chat.admin.joined', array_merge($payload, [
-                'user_id'  => $userId,
+                'user_id'  => $resolvedUserId,
+                'admin_id' => $adminId,
+            ]));
+        }
+        return $payload;
+    }
+
+    /**
+     * Hand an active session back to Andy AI WITHOUT ending it or erasing chat history.
+     */
+    public static function adminHandbackToAndy(int $sessionId, int $userId = 0, int $adminId = 0, string $source = 'web', bool $queueWs = true): array {
+        $conn = Database::ensureConnection();
+
+        $session = $sessionId > 0 ? self::getSessionById($sessionId) : null;
+        if (!$session && $userId > 0) {
+            $sStmt = $conn->prepare("SELECT id FROM chat_sessions WHERE user_id = ? AND admin_ended = 0 ORDER BY COALESCE(last_message_at, created_at) DESC, id DESC LIMIT 1");
+            if ($sStmt) {
+                $sStmt->bind_param("i", $userId);
+                $sStmt->execute();
+                if ($sRow = $sStmt->get_result()->fetch_assoc()) {
+                    $session = self::getSessionById((int)$sRow['id']);
+                }
+            }
+        }
+
+        if (!$session) {
+            throw new Exception("Chat session not found");
+        }
+        $resolvedSessionId = (int)$session['id'];
+        if (!empty($session['admin_ended'])) {
+            throw new Exception("Session #{$resolvedSessionId} is already ended.");
+        }
+
+        $resolvedUserId = !empty($session['user_id']) ? (int)$session['user_id'] : $userId;
+        $previousHandler = $session['handler_type'] ?? 'bot';
+        $previousPersonaId = (int)($session['persona_id'] ?? 0);
+        $previousSpeakerName = ($previousHandler === 'human')
+            ? (string)($session['persona_name'] ?: 'Support Agent')
+            : 'Andy';
+
+        $up = $conn->prepare("
+            UPDATE chat_sessions
+            SET handler_type = 'bot',
+                persona_id = 0,
+                user_closed = 0,
+                admin_ended = 0,
+                last_message_at = NOW()
+            WHERE id = ?
+        ");
+        $up->bind_param("i", $resolvedSessionId);
+        $up->execute();
+
+        $escStmt = $conn->prepare("UPDATE chat_escalations SET status = 'resolved', resolved_at = NOW() WHERE session_id = ? AND status IN ('open', 'claimed')");
+        if ($escStmt) {
+            $escStmt->bind_param("i", $resolvedSessionId);
+            $escStmt->execute();
+        }
+
+        $handbackMessage = null;
+        if ($previousHandler === 'human') {
+            $handbackMessage = self::sendMessage(
+                $resolvedUserId,
+                0,
+                'system',
+                'Andy joined the chat',
+                $resolvedSessionId,
+                [
+                    'event'                 => 'handback_to_bot',
+                    'handler_type'          => 'bot',
+                    'persona_id'            => 0,
+                    'persona_name'          => 'Andy',
+                    'persona_role'          => 'AI Support Assistant',
+                    'persona_avatar'        => 'static/images/suzi-avatar-nc.svg',
+                    'previous_handler'      => 'human',
+                    'previous_speaker_name' => $previousSpeakerName,
+                    'source'                => $source,
+                ]
+            );
+        }
+
+        $updatedSession = self::getSessionById($resolvedSessionId);
+        $fullHistory = self::getSessionMessages($resolvedSessionId, 120);
+
+        if ($queueWs) {
+            require_once __DIR__ . '/WebSocketNotificationQueue.php';
+            $wsPayload = $handbackMessage ?? [
+                'id'             => null,
+                'session_id'     => $resolvedSessionId,
+                'user_id'        => $resolvedUserId > 0 ? $resolvedUserId : null,
+                'sender'         => 'system',
+                'message'        => 'Andy joined the chat',
+                'metadata'       => [
+                    'event'                 => 'handback_to_bot',
+                    'handler_type'          => 'bot',
+                    'persona_id'            => 0,
+                    'persona_name'          => 'Andy',
+                    'persona_role'          => 'AI Support Assistant',
+                    'persona_avatar'        => 'static/images/suzi-avatar-nc.svg',
+                    'previous_handler'      => $previousHandler,
+                    'previous_speaker_name' => $previousSpeakerName,
+                    'source'                => $source,
+                ],
+                'created_at'     => date('Y-m-d H:i:s'),
+                'created_at_iso' => date('c'),
+            ];
+            WebSocketNotificationQueue::queueChatMessage(array_merge($wsPayload, [
+                'handler_type'      => 'bot',
+                'priority_takeover' => false,
+                'persona_id'        => 0,
+                'persona_name'      => 'Andy',
+                'persona_role'      => 'AI Support Assistant',
+                'persona_avatar'    => 'static/images/suzi-avatar-nc.svg',
+                'history'           => $fullHistory,
+            ]));
+        }
+
+        $payload = [
+            'session'          => $updatedSession,
+            'previous_handler' => $previousHandler,
+            'handback_message' => $handbackMessage,
+            'history'          => $fullHistory,
+        ];
+        if (class_exists('HookManager')) {
+            HookManager::doAction('chat.admin.handback', array_merge($payload, [
+                'user_id'  => $resolvedUserId,
                 'admin_id' => $adminId,
             ]));
         }

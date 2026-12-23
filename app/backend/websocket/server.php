@@ -472,7 +472,36 @@ class TradingWebSocketServer implements MessageComponentInterface
                 $session = ChatService::getOrCreateUserSession((int)$conn->userId);
             }
             $sessionId = (int)$session['id'];
-            $personaId = ($session['handler_type'] ?? 'bot') === 'human' && (int)$session['persona_id'] > 0
+            $handlerType = (string)($session['handler_type'] ?? 'bot');
+
+            if ($handlerType === 'bot') {
+                $result = ChatService::processUserMessageWithAndy((int)$conn->userId, $message, [
+                    'session_id'     => $sessionId,
+                    'client_temp_id' => $clientTempId,
+                ]);
+                $userMsg = $result['user_message'] ?? null;
+                if ($userMsg) {
+                    $this->sendToUserConnections((int)$conn->userId, json_encode(array_merge($userMsg, [
+                        'type'      => 'user_chat_ack',
+                        'personaId' => (int)($userMsg['persona_id'] ?? 0),
+                    ])));
+                    $this->sendToAllAdmins(json_encode(array_merge($userMsg, [
+                        'type' => 'crm_chat_update',
+                    ])));
+                }
+                $botMsg = $result['bot_message'] ?? null;
+                if ($botMsg) {
+                    $this->sendToUserConnections((int)$conn->userId, json_encode(array_merge($botMsg, [
+                        'type' => 'user_chat_update',
+                    ])));
+                    $this->sendToAllAdmins(json_encode(array_merge($botMsg, [
+                        'type' => 'crm_chat_update',
+                    ])));
+                }
+                return;
+            }
+
+            $personaId = (int)$session['persona_id'] > 0
                 ? (int)$session['persona_id']
                 : ($personaId > 0 ? ChatService::resolveActivePersonaId((int)$conn->userId, $personaId) : 0);
 
@@ -557,7 +586,7 @@ class TradingWebSocketServer implements MessageComponentInterface
 
         try {
             Database::ensureConnection();
-            $join = ChatService::adminJoinSession($sessionId, $userId, $personaId, (int)$conn->userId);
+            $join = ChatService::adminJoinSession($sessionId, $userId, $personaId, (int)$conn->userId, 'web', false);
             $session = $join['session'];
             $resolvedSessionId = (int)$session['id'];
             $resolvedUserId = !empty($session['user_id']) ? (int)$session['user_id'] : $userId;
@@ -568,6 +597,14 @@ class TradingWebSocketServer implements MessageComponentInterface
                 'role'   => 'Customer Representative',
                 'avatar' => null,
             ];
+
+            if (!empty($join['join_message'])) {
+                $this->sendToSubscribedAdmins($resolvedUserId, json_encode(array_merge($join['join_message'], [
+                    'type'         => 'crm_chat_update',
+                    'handler_type' => 'human',
+                    'user_closed'  => 0,
+                ])));
+            }
 
             $saved = ChatService::sendMessage($resolvedUserId, $personaId, 'admin', $message, $resolvedSessionId, $metadata);
             $msgId = (int)$saved['id'];
@@ -806,7 +843,7 @@ class TradingWebSocketServer implements MessageComponentInterface
         $sender = $payload['sender'] ?? 'user';
 
         if ($userId > 0) {
-            if ($sender === 'admin' || $sender === 'bot') {
+            if ($sender === 'admin' || $sender === 'bot' || $sender === 'system') {
                 $this->sendToUserConnections($userId, json_encode(array_merge($payload, ['type' => 'user_chat_update'])));
             } else {
                 $this->sendToUserConnections($userId, json_encode(array_merge($payload, [
@@ -1013,7 +1050,7 @@ if (php_sapi_name() === 'cli') {
         @unlink($stopFile);
     }
 
-    $loop->addPeriodicTimer(2, function () use ($tradingServer, $stopFile, $loop, $pidFile) {
+    $loop->addPeriodicTimer(0.5, function () use ($tradingServer, $stopFile, $loop, $pidFile) {
         if (file_exists($stopFile)) {
             Logger::info("Stop signal received. Shutting down gracefully...");
             @unlink($stopFile);

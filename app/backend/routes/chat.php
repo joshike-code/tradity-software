@@ -111,6 +111,13 @@ switch ($_SERVER['REQUEST_METHOD']) {
                 return;
             }
             ChatController::adminJoinSession($user_id, $rawInput);
+        } elseif ($action === 'admin_handback') {
+            if (!$isAdmin) {
+                http_response_code(403);
+                echo json_encode(['status' => 'error', 'message' => 'Unauthorized access']);
+                return;
+            }
+            ChatController::adminHandbackToAndy($user_id, $rawInput);
         } elseif ($action === 'admin_end') {
             if (!$isAdmin) {
                 http_response_code(403);
