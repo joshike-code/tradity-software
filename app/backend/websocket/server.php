@@ -750,6 +750,8 @@ class TradingWebSocketServer implements MessageComponentInterface
                     $this->notifyQueuedChatMessage($notification);
                 } elseif ($nType === 'crm_escalation_alert') {
                     $this->notifyCrmEscalationAlert($notification);
+                } elseif ($nType === 'crm_chat_ended') {
+                    $this->notifyQueuedChatEnded($notification);
                 } elseif ($nType === 'in_app_notification') {
                     $this->notifyInAppNotification($notification);
                 } elseif ($this->optionsHandler && strpos($nType, 'options_') === 0) {
@@ -821,6 +823,38 @@ class TradingWebSocketServer implements MessageComponentInterface
         $esc = $notification['escalation'] ?? null;
         if (!is_array($esc)) return;
         $this->sendToAllAdmins(json_encode(['type' => 'crm_escalation_alert', 'escalation' => $esc]));
+    }
+
+    private function notifyQueuedChatEnded($notification): void
+    {
+        $ended = $notification['ended'] ?? null;
+        if (!is_array($ended)) return;
+        $resolvedSessionId = (int)($ended['session_id'] ?? 0);
+        $resolvedUserId = (int)($ended['user_id'] ?? 0);
+        $resolvedPersonaId = (int)($ended['persona_id'] ?? 0);
+        $personaName = (string)($ended['persona_name'] ?? 'Support Agent');
+        $endIso = date('c');
+
+        if ($resolvedUserId > 0) {
+            $this->sendToUserConnections($resolvedUserId, json_encode([
+                'type'             => 'user_chat_ended',
+                'session_id'       => $resolvedSessionId,
+                'persona_id'       => $resolvedPersonaId,
+                'persona_name'     => $personaName,
+                'reset_to_initial' => true,
+                'timestamp'        => date('Y-m-d H:i:s'),
+                'timestamp_iso'    => $endIso,
+            ]));
+        }
+
+        $this->sendToAllAdmins(json_encode([
+            'type'          => 'crm_chat_ended',
+            'session_id'    => $resolvedSessionId,
+            'user_id'       => $resolvedUserId,
+            'persona_id'    => $resolvedPersonaId,
+            'timestamp'     => date('Y-m-d H:i:s'),
+            'timestamp_iso' => $endIso,
+        ]));
     }
 
     private function notifyInAppNotification($queued): void

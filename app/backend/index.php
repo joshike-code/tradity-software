@@ -278,6 +278,10 @@ switch($request) {
         require 'routes/paymentoWebhook.php';
         break;
 
+    case $host.'api/webhook/telegram':
+        require 'routes/telegramWebhook.php';
+        break;
+
     case $host.'api/webhook/stripe':
         require 'routes/stripeWebhook.php';
         break;
@@ -408,6 +412,10 @@ switch($request) {
 
     case $host.'api/admin/paymento':
         require 'routes/admin/paymento.php';
+        break;
+
+    case $host.'api/admin/telegram':
+        require 'routes/admin/telegram.php';
         break;
 
     case $host.'api/admin/plans':

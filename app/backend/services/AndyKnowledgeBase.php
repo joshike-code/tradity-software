@@ -7,6 +7,27 @@
 
 class AndyKnowledgeBase {
 
+    private static function resolvePlatformName(string $platformName = ''): string {
+        $trimmed = trim($platformName);
+        if ($trimmed !== '') {
+            return $trimmed;
+        }
+        try {
+            $keysPath = __DIR__ . '/../config/keys.php';
+            if (is_file($keysPath)) {
+                $keys = require $keysPath;
+                $name = trim((string)($keys['platform']['name'] ?? ''));
+                if ($name !== '') {
+                    return $name;
+                }
+            }
+        } catch (\Throwable $e) {
+            // fall through to env
+        }
+        $envName = trim((string)($_ENV['PLATFORM_NAME'] ?? getenv('PLATFORM_NAME') ?: ''));
+        return $envName !== '' ? $envName : 'Platform';
+    }
+
     public static function getAllowedRoutes(bool $isGuest = false, bool $cfdsEnabled = false, bool $optionsEnabled = true): array {
         if ($isGuest) {
             return [
@@ -71,7 +92,8 @@ class AndyKnowledgeBase {
         return $routes;
     }
 
-    public static function getPublicGuestKnowledge(string $platformName = 'Traditi', bool $cfdsEnabled = false, bool $optionsEnabled = true): string {
+    public static function getPublicGuestKnowledge(string $platformName = '', bool $cfdsEnabled = false, bool $optionsEnabled = true): string {
+        $platformName = self::resolvePlatformName($platformName);
         $features = [];
         $idx = 1;
         $features[] = "  {$idx}. Central Unified USD Wallet: Deposit via USD methods (Bank Transfer, Cards, PayPal, UPI, Skrill, Neteller, Jeton, AirTM, Paystack, POL, etc.) or 12 Cryptocurrencies (USDT, USDC, BTC, ETH, LTC, SOL, TRX, BNB, DOGE, ADA, AVAX, POL). All withdrawals come from the Central Wallet and require admin approval.";
@@ -122,11 +144,12 @@ KNOWLEDGE;
     }
 
     public static function getFullAppKnowledge(
-        string $platformName = 'Traditi',
+        string $platformName = '',
         array $plansFromDb = [],
         bool $cfdsEnabled = false,
         bool $optionsEnabled = true
     ): string {
+        $platformName = self::resolvePlatformName($platformName);
         $planSummaryLines = [];
         if (!empty($plansFromDb)) {
             foreach ($plansFromDb as $pl) {

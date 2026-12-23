@@ -22,10 +22,12 @@ class InstallService
         $dbPort = '';
         $platformName = $input['platform_name'];
         $platformURl = $input['platform_url'];
-        $address = $input['address'];
-        $whatsappNumber = $input['whatsapp_number'];
+        $address = trim((string)$input['address']);
+        $country = trim((string)($input['country'] ?? ''));
+        $countryCode = trim((string)($input['country_code'] ?? ''));
+        $stateProvince = trim((string)($input['state_province'] ?? ''));
         $licensedBy = $input['licensed_by'];
-        $supportMail = $input['support_mail'];
+        $supportMail = trim((string)$input['support_mail']);
         $theme = $input['theme'];
         $themeColor = ltrim($input['theme_color'], '#') ?? '006CBF'; // Remove # to avoid .env comment issues
         $mainLogo = $logos['main_logo'];
@@ -40,7 +42,7 @@ class InstallService
         self::checkDBCredentials($dbHost, $dbUser, $dbPass, $dbName,);
 
         // Write backend .env
-        $envContent = "# System Configuration\nHOST_LINK=$hostlink\nENVIRONMENT=$environment\nUPDATE_SOURCE=$update_source\n\n# Database Configuration\nDB_HOST=$dbHost\nDB_PORT=$dbPort\nDB_NAME=$dbName\nDB_USERNAME=$dbUser\nDB_PASSWORD=$dbPass\n\n# Platform Configuration\nPLATFORM_NAME=$platformName\nMAIN_LOGO=$mainLogo\nMAIN_ICON=$mainIcon\nTHEME_NAME=$theme\nTHEME_COLOR=$themeColor\nPLATFORM_URL=$platformURl\nPLATFORM_ADDRESS=$address\nPLATFORM_WHATSAPP_NUMBER=$whatsappNumber\nPLATFORM_LICENSED_BY=$licensedBy\nPLATFORM_SUPPORT_MAIL=$supportMail\n\n# JWT Configuration\nJWT_SECRET_KEY=$jwtSecret\n\n# Degiant Configuration\nDEGIANT_PASSKEY=\n\n# Websocket and server control\nWEBSOCKET_CONTROL_KEY=$websocket_control\n\n# PHPMailer Configuration\nPHPMAILER_HOST=\nPHPMAILER_USERNAME=\nPHPMAILER_FROM=\nPHPMAILER_PASSWORD=\nPHPMAILER_AUTH=true\nPHPMAILER_SECURITY=TLS\nPHPMAILER_PORT=587\nPHPMAILER_ADMIN=\n\n";
+        $envContent = "# System Configuration\nHOST_LINK=$hostlink\nENVIRONMENT=$environment\nUPDATE_SOURCE=$update_source\n\n# Database Configuration\nDB_HOST=$dbHost\nDB_PORT=$dbPort\nDB_NAME=$dbName\nDB_USERNAME=$dbUser\nDB_PASSWORD=$dbPass\n\n# Platform Configuration\nPLATFORM_NAME=$platformName\nMAIN_LOGO=$mainLogo\nMAIN_ICON=$mainIcon\nTHEME_NAME=$theme\nTHEME_COLOR=$themeColor\nPLATFORM_URL=$platformURl\nPLATFORM_LICENSED_BY=$licensedBy\n\n# JWT Configuration\nJWT_SECRET_KEY=$jwtSecret\n\n# Degiant Configuration\nDEGIANT_PASSKEY=\n\n# Websocket and server control\nWEBSOCKET_CONTROL_KEY=$websocket_control\n\n# PHPMailer Configuration\nPHPMAILER_HOST=\nPHPMAILER_USERNAME=\nPHPMAILER_FROM=\nPHPMAILER_PASSWORD=\nPHPMAILER_AUTH=true\nPHPMAILER_SECURITY=TLS\nPHPMAILER_PORT=587\nPHPMAILER_ADMIN=\n\n";
         file_put_contents(__DIR__ . '/../.env', $envContent);
 
         // Install in app index
@@ -70,6 +72,9 @@ class InstallService
         }
 
         // Create new config
+        $formattedAddress = implode(', ', array_filter([$address, $stateProvince, $country], function ($v) {
+            return $v !== '';
+        }));
         $config = [
             "platformName" => $platformName,
             "meta_description" => "$platformName - Professional broker for trading financial markets",
@@ -78,9 +83,8 @@ class InstallService
             "icon" => "app/backend/$mainIcon",
             "favicon" => "app/backend/$favicon",
             "email" => "$supportMail",
-            "address" => "$address",
+            "address" => "$formattedAddress",
             "licensed_by" => "$licensedBy",
-            "whatsapp" => "$whatsappNumber",
         ];
         $configPath = realpath(__DIR__ . '/../../') . '/config.json';
         file_put_contents($configPath, json_encode($config, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
@@ -135,6 +139,47 @@ class InstallService
         if ($envSyncResult['status'] === 'error') {
             error_log("ENV sync error: {$envSyncResult['message']}");
             Response::error("Environment synchronization failed: " . $envSyncResult['message'], 400);
+        }
+
+        // Save support email and initial office location to DB
+        require_once __DIR__ . '/../config/db.php';
+        require_once __DIR__ . '/PlatformService.php';
+        require_once __DIR__ . '/OfficeLocationService.php';
+
+        $conn = Database::resetConnection();
+
+        $existingSettings = PlatformService::fetchAllSettings(true);
+        $platformUpdates = ['support_email' => $supportMail];
+        if (!array_key_exists('whatsapp_number', $existingSettings)) {
+            $platformUpdates['whatsapp_number'] = '';
+        }
+        if (!array_key_exists('telegram_number', $existingSettings)) {
+            $platformUpdates['telegram_number'] = '';
+        }
+        PlatformService::upsertSettings($platformUpdates);
+
+        if ($address !== '') {
+            OfficeLocationService::ensureTable($conn);
+            $dupStmt = $conn->prepare("SELECT id FROM office_locations WHERE country = ? AND state_province = ? AND address = ? LIMIT 1");
+            $alreadyExists = false;
+            if ($dupStmt) {
+                $dupStmt->bind_param("sss", $country, $stateProvince, $address);
+                $dupStmt->execute();
+                $alreadyExists = (bool)$dupStmt->get_result()->fetch_assoc();
+                $dupStmt->close();
+            }
+            if (!$alreadyExists) {
+                $inserted = OfficeLocationService::insertLocation([
+                    'country' => $country,
+                    'country_code' => $countryCode,
+                    'state_province' => $stateProvince,
+                    'address' => $address,
+                ]);
+                if (!$inserted) {
+                    error_log("InstallService::createProfile - Failed to insert initial office location.");
+                    Response::error("Failed to save office location.", 500);
+                }
+            }
         }
 
         Response::success("Installation credentials saved successfully.");

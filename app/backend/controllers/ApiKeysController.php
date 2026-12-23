@@ -18,6 +18,10 @@ class ApiKeysController {
         $settings = ApiKeysService::getApiKeys([
             'FINNHUB_API_KEY',
             'TWELVE_DATA_API_KEY',
+            'DEEPSEEK_API_KEY',
+            'TELEGRAM_BOT_TOKEN',
+            'TELEGRAM_CHAT_ID',
+            'TELEGRAM_WEBHOOK_SECRET',
             'GOOGLE_CLIENT_ID',
             'GOOGLE_CLIENT_SECRET',
             'FACEBOOK_APP_ID',
@@ -41,6 +45,10 @@ class ApiKeysController {
         $rules = [
             'FINNHUB_API_KEY' => 'null|string',
             'TWELVE_DATA_API_KEY' => 'null|string',
+            'DEEPSEEK_API_KEY' => 'null|string',
+            'TELEGRAM_BOT_TOKEN' => 'null|string',
+            'TELEGRAM_CHAT_ID' => 'null|stringOrNumeric',
+            'TELEGRAM_WEBHOOK_SECRET' => 'null|string',
             'GOOGLE_CLIENT_ID' => 'null|string',
             'GOOGLE_CLIENT_SECRET' => 'null|string',
             'FACEBOOK_APP_ID' => 'null|string',

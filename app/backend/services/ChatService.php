@@ -853,6 +853,12 @@ class ChatService {
         if (class_exists('HookManager')) {
             HookManager::doAction('chat.message.after_saved', $payload);
         }
+        try {
+            require_once __DIR__ . '/TelegramService.php';
+            TelegramService::onChatMessageSaved($payload);
+        } catch (\Throwable $e) {
+            error_log("ChatService::sendMessage Telegram hook error: " . $e->getMessage());
+        }
         return $payload;
     }
 
@@ -1089,48 +1095,52 @@ class ChatService {
 
         $userMsg = self::sendMessage(0, 0, 'user', $message, $sessionId, !empty($userMeta) ? $userMeta : null);
 
-        require_once __DIR__ . '/DeepSeekService.php';
-        $history = self::getSessionMessages($sessionId, 16);
-        $guestDetails = [
-            'name'  => $session['guest_name'] ?? '',
-            'email' => $session['guest_email'] ?? '',
-        ];
-
-        $ai = DeepSeekService::generateAndyReply(
-            $history,
-            [],
-            $currentPage,
-            $pagePurpose,
-            $recentBreadcrumbs,
-            $topic,
-            true,
-            $guestDetails,
-            $hasAttachment
-        );
-
-        $botMeta = [];
-        if (!empty($ai['actions'])) $botMeta['actions'] = $ai['actions'];
-        if (!empty($ai['follow_up_chips'])) $botMeta['follow_up_chips'] = $ai['follow_up_chips'];
-        if (!empty($ai['show_guest_prompt'])) $botMeta['show_guest_prompt'] = true;
-
+        $botMsg = null;
         $escalation = null;
-        if (!empty($ai['escalation']['should_escalate'])) {
-            $esc = self::createEscalation([
-                'session_id'   => $sessionId,
-                'user_id'      => null,
-                'guest_token'  => $session['guest_token'],
-                'guest_name'   => $session['guest_name'] ?? 'Guest Visitor',
-                'guest_email'  => $session['guest_email'] ?? '',
-                'reason'       => $ai['escalation']['reason'] ?: 'Guest needs specialist follow-up',
-                'summary'      => $ai['escalation']['admin_summary'] ?: "Guest visitor on {$currentPage} requested help.",
-                'priority'     => $ai['escalation']['priority'] ?? 'normal',
-                'page_context' => $currentPage,
-            ], $history);
-            $escalation = $esc;
-            $botMeta['escalation_id'] = $esc['id'] ?? null;
-        }
 
-        $botMsg = self::sendMessage(0, 0, 'bot', $ai['reply'], $sessionId, !empty($botMeta) ? $botMeta : null);
+        if (($session['handler_type'] ?? 'bot') === 'bot') {
+            require_once __DIR__ . '/DeepSeekService.php';
+            $history = self::getSessionMessages($sessionId, 16);
+            $guestDetails = [
+                'name'  => $session['guest_name'] ?? '',
+                'email' => $session['guest_email'] ?? '',
+            ];
+
+            $ai = DeepSeekService::generateAndyReply(
+                $history,
+                [],
+                $currentPage,
+                $pagePurpose,
+                $recentBreadcrumbs,
+                $topic,
+                true,
+                $guestDetails,
+                $hasAttachment
+            );
+
+            $botMeta = [];
+            if (!empty($ai['actions'])) $botMeta['actions'] = $ai['actions'];
+            if (!empty($ai['follow_up_chips'])) $botMeta['follow_up_chips'] = $ai['follow_up_chips'];
+            if (!empty($ai['show_guest_prompt'])) $botMeta['show_guest_prompt'] = true;
+
+            if (!empty($ai['escalation']['should_escalate'])) {
+                $esc = self::createEscalation([
+                    'session_id'   => $sessionId,
+                    'user_id'      => null,
+                    'guest_token'  => $session['guest_token'],
+                    'guest_name'   => $session['guest_name'] ?? 'Guest Visitor',
+                    'guest_email'  => $session['guest_email'] ?? '',
+                    'reason'       => $ai['escalation']['reason'] ?: 'Guest needs specialist follow-up',
+                    'summary'      => $ai['escalation']['admin_summary'] ?: "Guest visitor on {$currentPage} requested help.",
+                    'priority'     => $ai['escalation']['priority'] ?? 'normal',
+                    'page_context' => $currentPage,
+                ], $history);
+                $escalation = $esc;
+                $botMeta['escalation_id'] = $esc['id'] ?? null;
+            }
+
+            $botMsg = self::sendMessage(0, 0, 'bot', $ai['reply'], $sessionId, !empty($botMeta) ? $botMeta : null);
+        }
 
         return [
             'session'      => self::getSessionById($sessionId),
@@ -1395,6 +1405,12 @@ class ChatService {
         }
 
         WebSocketNotificationQueue::queueEscalationAlert($payload);
+        try {
+            require_once __DIR__ . '/TelegramService.php';
+            TelegramService::onEscalationCreated($payload, $transcript);
+        } catch (\Throwable $e) {
+            error_log("ChatService::createEscalation Telegram hook error: " . $e->getMessage());
+        }
         if (class_exists('HookManager')) {
             HookManager::doAction('chat.escalation.created', $payload, $transcript);
         }

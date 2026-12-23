@@ -12,6 +12,24 @@ class ExtensionService
 {
     private static bool $versionColumnChecked = false;
 
+    public static function getPlatformName(): string
+    {
+        try {
+            $keysPath = __DIR__ . '/../config/keys.php';
+            if (is_file($keysPath)) {
+                $keys = require $keysPath;
+                $name = trim((string)($keys['platform']['name'] ?? ''));
+                if ($name !== '') {
+                    return $name;
+                }
+            }
+        } catch (\Throwable $e) {
+            // fall through to env
+        }
+        $envName = trim((string)($_ENV['PLATFORM_NAME'] ?? getenv('PLATFORM_NAME') ?: ''));
+        return $envName !== '' ? $envName : 'Platform';
+    }
+
     public static function getCurrentPlatformVersion(): string
     {
         $keys = require __DIR__ . '/../config/keys.php';
@@ -139,8 +157,9 @@ class ExtensionService
             }
         }
 
+        $platformName = self::getPlatformName();
         return <<<SDK
-Traditi Extension SDK:
+{$platformName} Extension SDK:
 - Frontend runtime: window.TradityExt with methods: on(event, cb), off(event, cb), getState(), navigate(path), api(path, options), toast(message, type), registerSlot(slotName, fn), registerStyle(id, css), isSafeMode().
 - Events: app:ready, route:change ({ path, slug, role, query }), view:mounted ({ path, slug, role, query }).
 - Backend (optional PHP): /api/ext/<slug>/<action> receives \$extContext = ['slug', 'action', 'method', 'input', 'query', 'user', 'storage']. Use Response::success(...) or Response::error(...), ExtStorage::get/set/delete, HookManager::addAction.
@@ -280,8 +299,9 @@ SDK;
         $guide = self::loadProjectContextMaps($prompt);
         $existing = $existingExtensionId ? self::getExtension($existingExtensionId) : null;
 
+        $platformName = self::getPlatformName();
         $systemPrompt = <<<PROMPT
-You are an expert extension developer for the Traditi platform.
+You are an expert extension developer for the {$platformName} platform.
 Follow the Extension SDK specification and Project Reference Maps below strictly. Do NOT reference or attempt to modify core bundled files or core PHP services.
 Always use real database table/column names, real PHP service methods, real API endpoints, real frontend routes, and real DOM selectors from the maps below.
 
@@ -435,9 +455,10 @@ PROMPT;
             $minParam = $minTraditiVer !== '' ? $minTraditiVer : null;
 
             if ($enable && self::isIncompatibleVersion($minTraditiVer, $platformVer)) {
+                $platformName = self::getPlatformName();
                 return [
                     'success' => false,
-                    'error' => "Cannot enable this extension: it requires Traditi v{$minTraditiVer} and above, but your installation is on v{$platformVer}. Save as Draft or update Traditi first.",
+                    'error' => "Cannot enable this extension: it requires {$platformName} v{$minTraditiVer} and above, but your installation is on v{$platformVer}. Save as Draft or update {$platformName} first.",
                 ];
             }
 
@@ -480,9 +501,10 @@ PROMPT;
             $minParam = $minTraditiVer !== '' ? $minTraditiVer : null;
 
             if ($enable && self::isIncompatibleVersion($minTraditiVer, $platformVer)) {
+                $platformName = self::getPlatformName();
                 return [
                     'success' => false,
-                    'error' => "Cannot enable this extension: it requires Traditi v{$minTraditiVer} and above, but your installation is on v{$platformVer}. Save as Draft or update Traditi first.",
+                    'error' => "Cannot enable this extension: it requires {$platformName} v{$minTraditiVer} and above, but your installation is on v{$platformVer}. Save as Draft or update {$platformName} first.",
                 ];
             }
 
@@ -535,9 +557,10 @@ PROMPT;
             $minVer = self::normalizeVersion((string)($ext['min_traditi_version'] ?? ''));
             $currentVer = self::getCurrentPlatformVersion();
             if (self::isIncompatibleVersion($minVer, $currentVer)) {
+                $platformName = self::getPlatformName();
                 return [
                     'success' => false,
-                    'error' => "Cannot enable this extension: it requires Traditi v{$minVer} and above, but your installation is on v{$currentVer}. Please update Traditi first.",
+                    'error' => "Cannot enable this extension: it requires {$platformName} v{$minVer} and above, but your installation is on v{$currentVer}. Please update {$platformName} first.",
                 ];
             }
             $validation = ExtensionValidator::validateAll($ext['frontend_js'], $ext['style_css'], $ext['backend_php']);
@@ -849,12 +872,13 @@ PROMPT;
                 }
             }
 
-            $readme = "Traditi Extension Package\r\n"
+            $platformName = self::getPlatformName();
+            $readme = "{$platformName} Extension Package\r\n"
                 . "=========================\r\n"
                 . "Name: {$manifest['name']}\r\n"
                 . "Slug: {$manifest['slug']}\r\n"
                 . "Version: v{$manifest['version']}\r\n"
-                . ($minTraditiVer !== '' ? "Compatibility: Traditi v{$minTraditiVer} and above\r\n" : '')
+                . ($minTraditiVer !== '' ? "Compatibility: {$platformName} v{$minTraditiVer} and above\r\n" : '')
                 . "Description: {$manifest['description']}\r\n\r\n"
                 . "How to Install / Update:\r\n"
                 . "1. Open Admin -> Add Feature & Extensions.\r\n"
@@ -942,14 +966,16 @@ PROMPT;
 
         if ($manifestIndex === null) {
             $zip->close();
-            return ['success' => false, 'error' => 'Invalid Traditi extension package: manifest.json is missing.'];
+            $platformName = self::getPlatformName();
+            return ['success' => false, 'error' => "Invalid {$platformName} extension package: manifest.json is missing."];
         }
 
         $manifestRaw = $zip->getFromIndex($manifestIndex);
         $manifest = is_string($manifestRaw) ? json_decode($manifestRaw, true) : null;
         if (!is_array($manifest) || ($manifest['format'] ?? '') !== 'traditi-extension') {
             $zip->close();
-            return ['success' => false, 'error' => 'Invalid Traditi extension package: unrecognized manifest format.'];
+            $platformName = self::getPlatformName();
+            return ['success' => false, 'error' => "Invalid {$platformName} extension package: unrecognized manifest format."];
         }
 
         $files = is_array($manifest['files'] ?? null) ? $manifest['files'] : [];
@@ -1079,6 +1105,7 @@ PROMPT;
 
         if ($isIncompatible) {
             if (!$forceIncompatible) {
+                $platformName = self::getPlatformName();
                 return [
                     'success' => false,
                     'requires_confirmation' => true,
@@ -1088,7 +1115,7 @@ PROMPT;
                     'extension_slug' => $slug,
                     'required_version' => $pkgMinVersion,
                     'current_version' => $currentVersion,
-                    'error' => "This extension requires Traditi v{$pkgMinVersion} or above, but your installation is on v{$currentVersion}.",
+                    'error' => "This extension requires {$platformName} v{$pkgMinVersion} or above, but your installation is on v{$currentVersion}.",
                 ];
             }
             $enable = false;

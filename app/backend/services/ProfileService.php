@@ -226,6 +226,10 @@ class ProfileService
             Response::error('Failed to save tax information', 500);
         }
         $stmt->close();
+        try {
+            require_once __DIR__ . '/TelegramService.php';
+            TelegramService::notifyUserAction('users', 'Tax Info Submitted', "Has Tax ID: {$hasTax}", $user_id);
+        } catch (\Throwable $e) {}
         return true;
     }
 
@@ -275,6 +279,10 @@ class ProfileService
             Response::error('Failed to save financial assessment', 500);
         }
         $stmt->close();
+        try {
+            require_once __DIR__ . '/TelegramService.php';
+            TelegramService::notifyUserAction('users', 'Financial Assessment Completed', "Employment: {$employment}\nIncome: {$annualIncome}", $user_id);
+        } catch (\Throwable $e) {}
         return true;
     }
 
@@ -344,6 +352,10 @@ class ProfileService
             Response::error('Failed to complete basic KYC', 500);
         }
         $stmt->close();
+        try {
+            require_once __DIR__ . '/TelegramService.php';
+            TelegramService::notifyUserAction('users', 'Basic KYC Completed', "Name: {$fname} {$lname}\nCitizenship: {$citizenship}", $user_id);
+        } catch (\Throwable $e) {}
         return true;
     }
 
@@ -442,6 +454,10 @@ class ProfileService
             Response::error('Failed to submit proof of identity.', 500);
         }
         $stmt->close();
+        try {
+            require_once __DIR__ . '/TelegramService.php';
+            TelegramService::notifyUserAction('users', 'Proof of Identity (POI) Submitted', "Country: {$country}\nID Type: {$idType}", $user_id);
+        } catch (\Throwable $e) {}
         return true;
     }
 
@@ -491,6 +507,10 @@ class ProfileService
             Response::error('Failed to submit proof of address.', 500);
         }
         $stmt->close();
+        try {
+            require_once __DIR__ . '/TelegramService.php';
+            TelegramService::notifyUserAction('users', 'Proof of Address (POA) Submitted', "Method: {$method}\nAddress: {$address}", $user_id);
+        } catch (\Throwable $e) {}
         return true;
     }
 

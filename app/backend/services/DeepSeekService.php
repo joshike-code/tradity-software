@@ -19,6 +19,21 @@ class DeepSeekService
         return max(0.1, min(1.0, $temp));
     }
 
+    private static function resolvePlatformName(): string
+    {
+        try {
+            $keys = require __DIR__ . '/../config/keys.php';
+            $name = trim((string)($keys['platform']['name'] ?? ''));
+            if ($name !== '') {
+                return $name;
+            }
+        } catch (\Throwable $e) {
+            // fall through to env
+        }
+        $envName = trim((string)($_ENV['PLATFORM_NAME'] ?? getenv('PLATFORM_NAME') ?: ''));
+        return $envName !== '' ? $envName : 'Platform';
+    }
+
     // ─────────────────────────────────────────────────
     // Core: send a chat completion request to DeepSeek
     // ─────────────────────────────────────────────────
@@ -287,7 +302,7 @@ MSG;
         $personaName = $persona['name'] ?? 'Sarah';
         $personaRole = $persona['role'] ?? 'Financial Advisor';
         $temperature = self::getEnvTemperature(0.7);
-        $platformName = 'Traditi';
+        $platformName = self::resolvePlatformName();
         $cfdsEnabled = false;
         $optionsEnabled = true;
 
@@ -552,7 +567,7 @@ MSG;
         require_once __DIR__ . '/PlatformService.php';
 
         $temperature = self::getEnvTemperature(0.7);
-        $platformName = 'Traditi';
+        $platformName = self::resolvePlatformName();
         $cfdsEnabled = false;
         $optionsEnabled = true;
         try {

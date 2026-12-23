@@ -11,7 +11,7 @@ class ApiKeysService {
     private static string $envFile = __DIR__ . '/../.env';
 
     // Read API keys from .env - returns true/false for keys that have values or not
-    public static function getApiKeys($keyNames = ['FINNHUB_API_KEY', 'TWELVE_DATA_API_KEY', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'FACEBOOK_APP_ID', 'FACEBOOK_APP_SECRET', 'APPLE_CLIENT_ID', 'APPLE_TEAM_ID', 'APPLE_KEY_ID', 'APPLE_PRIVATE_KEY', 'PAYMENTO_API_KEY', 'PAYMENTO_SECRET_KEY'])
+    public static function getApiKeys($keyNames = ['FINNHUB_API_KEY', 'TWELVE_DATA_API_KEY', 'DEEPSEEK_API_KEY', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'TELEGRAM_WEBHOOK_SECRET', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'FACEBOOK_APP_ID', 'FACEBOOK_APP_SECRET', 'APPLE_CLIENT_ID', 'APPLE_TEAM_ID', 'APPLE_KEY_ID', 'APPLE_PRIVATE_KEY', 'PAYMENTO_API_KEY', 'PAYMENTO_SECRET_KEY'])
     {
         if (!file_exists(self::$envFile)) {
             Response::error(".env file not found", 500);
@@ -45,6 +45,41 @@ class ApiKeysService {
         }
 
         return $settings;
+    }
+
+    // Write a single validated key to .env without emitting HTTP Response
+    public static function setEnvValue(string $envKey, string $value): bool
+    {
+        if (!preg_match('/^[A-Z0-9_]+$/', $envKey)) {
+            return false;
+        }
+        if (!file_exists(self::$envFile)) {
+            return false;
+        }
+
+        $env = file_get_contents(self::$envFile);
+        if ($env === false) {
+            return false;
+        }
+
+        $cleanVal = str_replace(["\r", "\n"], '', trim($value));
+        $quotedKey = preg_quote($envKey, '/');
+
+        if (preg_match("/^{$quotedKey}=[^\r\n]*/m", $env)) {
+            $env = preg_replace_callback("/^{$quotedKey}=[^\r\n]*/m", function () use ($envKey, $cleanVal) {
+                return $envKey . '=' . $cleanVal;
+            }, $env);
+        } else {
+            $env = rtrim($env, "\r\n") . "\n" . $envKey . '=' . $cleanVal . "\n";
+        }
+
+        if (file_put_contents(self::$envFile, $env) === false) {
+            return false;
+        }
+
+        $_ENV[$envKey] = $cleanVal;
+        putenv($envKey . '=' . $cleanVal);
+        return true;
     }
 
     // Update API keys in .env - input key names should match ENV key names exactly

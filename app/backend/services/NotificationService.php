@@ -82,6 +82,13 @@ class NotificationService
                     'email'      => $emailResult,
                 ]);
             }
+
+            try {
+                require_once __DIR__ . '/TelegramService.php';
+                TelegramService::notifyFromNotificationService($userId, $type, $title, $message);
+            } catch (\Throwable $e) {
+                error_log("NotificationService::sendNotification Telegram hook error: " . $e->getMessage());
+            }
             
             return [
                 'success' => $inAppResult && $emailResult,

@@ -100,17 +100,34 @@ class ActivityService
             $stmt->bind_param("sssssss", $user_id, $action, $browser, $country, $ip_address, $status, $date);
             
             $ok = $stmt->execute();
-            if ($ok && class_exists('HookManager')) {
-                HookManager::doAction('user.activity.logged', [
-                    'id'         => (int)$conn->insert_id,
-                    'user_id'    => $user_id,
-                    'action'     => $action,
-                    'status'     => $status,
-                    'browser'    => $browser,
-                    'country'    => $country,
-                    'ip_address' => $ip_address,
-                    'date'       => $date,
-                ]);
+            if ($ok) {
+                if (class_exists('HookManager')) {
+                    HookManager::doAction('user.activity.logged', [
+                        'id'         => (int)$conn->insert_id,
+                        'user_id'    => $user_id,
+                        'action'     => $action,
+                        'status'     => $status,
+                        'browser'    => $browser,
+                        'country'    => $country,
+                        'ip_address' => $ip_address,
+                        'date'       => $date,
+                    ]);
+                }
+                // Alert Telegram for login / account-closure actions (skip passkey duplicates already sent by NotificationService)
+                if (stripos((string)$action, 'passkey') === false && preg_match('/login|sign.?in|close|suspend|register/i', (string)$action)) {
+                    try {
+                        require_once __DIR__ . '/TelegramService.php';
+                        TelegramService::notifyUserAction(
+                            'users',
+                            'User Activity: ' . (string)$action,
+                            "Status: {$status}\nBrowser: {$browser}\nCountry: {$country}",
+                            is_numeric($user_id) ? (int)$user_id : null,
+                            ['ip' => $ip_address, 'silent' => false]
+                        );
+                    } catch (\Throwable $te) {
+                        error_log("ActivityService Telegram hook error: " . $te->getMessage());
+                    }
+                }
             }
             return $ok;
         } catch (Exception $e) {

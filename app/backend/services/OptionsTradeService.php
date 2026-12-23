@@ -513,6 +513,17 @@ class OptionsTradeService
             if (class_exists('HookManager')) {
                 HookManager::doAction('options.contract.bought', $buyPayload);
             }
+            if ($accountType === 'real' && $mode !== 'auto') {
+                try {
+                    require_once __DIR__ . '/TelegramService.php';
+                    TelegramService::notifyUserAction(
+                        'trading',
+                        'Options Contract Opened',
+                        "Market: {$market['name']} ({$market['symbol']})\nDirection: {$direction}\nStake: \$" . number_format($stake, 2) . "\nDuration: {$durationValue} {$durationUnit}\nNew Balance: \$" . number_format($newBalance, 2),
+                        $userId
+                    );
+                } catch (\Throwable $te) {}
+            }
             return $buyPayload;
         } catch (\Throwable $e) {
             $conn->rollback();

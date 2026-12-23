@@ -5,6 +5,8 @@ ini_set('log_startup_errors', 1);
 error_reporting(E_ALL);
 
 require_once __DIR__ . '/../vendor/autoload.php';
+require_once __DIR__ . '/PlatformService.php';
+require_once __DIR__ . '/OfficeLocationService.php';
 
 use PHPMailer\PHPMailer\PHPMailer;
 use PHPMailer\PHPMailer\Exception;
@@ -12,6 +14,28 @@ use PHPMailer\PHPMailer\SMTP;
 
 class MailService
 {
+    private static function buildWhatsAppUrl(string $raw): string
+    {
+        $digits = preg_replace('/\D+/', '', trim($raw));
+        return $digits !== '' ? 'https://wa.me/' . $digits : '';
+    }
+
+    private static function buildTelegramUrl(string $raw): string
+    {
+        $trimmed = trim($raw);
+        if ($trimmed === '') {
+            return '';
+        }
+        if (preg_match('/^https?:\/\//i', $trimmed)) {
+            return $trimmed;
+        }
+        if ($trimmed[0] === '@' || preg_match('/[a-zA-Z]/', $trimmed)) {
+            return 'https://t.me/' . ltrim($trimmed, '@');
+        }
+        $digits = preg_replace('/\D+/', '', $trimmed);
+        return $digits !== '' ? 'https://t.me/+' . $digits : '';
+    }
+
     private static function configureMailer(): PHPMailer
     {
         $keys = require __DIR__ . '/../config/keys.php';
@@ -107,12 +131,36 @@ class MailService
     public static function sendContactFormToAdmin(string $name, string $email, string $message): bool
     {
         $platform = require __DIR__ . '/../config/keys.php';
-        $adminEmail = $platform['phpmailer']['admin'] ?? $platform['phpmailer']['from'];
+        $supportEmail = '';
+        try {
+            $supportEmail = PlatformService::getSupportEmail();
+        } catch (\Throwable $e) {
+            $supportEmail = '';
+        }
+        $adminEmail = trim((string)($platform['phpmailer']['admin'] ?? ''));
+        if ($adminEmail === '' || !filter_var($adminEmail, FILTER_VALIDATE_EMAIL)) {
+            $adminEmail = $supportEmail;
+        }
+        if ($adminEmail === '' || !filter_var($adminEmail, FILTER_VALIDATE_EMAIL)) {
+            $adminEmail = trim((string)($platform['phpmailer']['from'] ?? ''));
+        }
         $subject = "New Contact Message from $name";
 
         $body = "<p><strong>Name:</strong> $name</p>
                 <p><strong>Email:</strong> $email</p>
                 <p><strong>Message:</strong><br>$message</p>";
+
+        try {
+            require_once __DIR__ . '/TelegramService.php';
+            TelegramService::notifyUserAction(
+                'users',
+                'New Contact Form Message',
+                "Name: {$name}\nEmail: {$email}\nMessage: {$message}",
+                null
+            );
+        } catch (\Throwable $te) {
+            error_log("MailService::sendContactFormToAdmin Telegram hook error: " . $te->getMessage());
+        }
 
         return self::sendEmail($adminEmail, $subject, $body);
     }
@@ -346,7 +394,12 @@ class MailService
     {
         try {
             $keys = require __DIR__ . '/../config/keys.php';
-            $supportEmail = trim((string)($keys['platform']['supportmail'] ?? ''));
+            $supportEmail = '';
+            try {
+                $supportEmail = PlatformService::getSupportEmail();
+            } catch (\Throwable $e) {
+                $supportEmail = '';
+            }
             if ($supportEmail === '' || !filter_var($supportEmail, FILTER_VALIDATE_EMAIL)) {
                 $supportEmail = trim((string)($keys['phpmailer']['admin'] ?? $keys['phpmailer']['from'] ?? ''));
             }
@@ -464,6 +517,41 @@ class MailService
             // Load email template
             $template = file_get_contents(__DIR__ . '/../templates/mail.html');
             $warningText = 'Exercise caution when trading. Trading involves risks and may not be suitable for everyone. Ensure you understand the risks involved before engaging in trading activities.';
+
+            $officeAddress = '';
+            $whatsappNumber = '';
+            $telegramNumber = '';
+            try {
+                $officeAddress = OfficeLocationService::getFirstFormattedAddress();
+            } catch (\Throwable $e) {
+                $officeAddress = '';
+            }
+            try {
+                $whatsappNumber = PlatformService::getWhatsappNumber();
+                $telegramNumber = PlatformService::getTelegramNumber();
+            } catch (\Throwable $e) {
+                $whatsappNumber = '';
+                $telegramNumber = '';
+            }
+
+            $waUrl = self::buildWhatsAppUrl($whatsappNumber);
+            $tgUrl = self::buildTelegramUrl($telegramNumber);
+            $escapedThemeColor = htmlspecialchars($themeColor, ENT_QUOTES, 'UTF-8');
+            $escapedWaUrl = htmlspecialchars($waUrl, ENT_QUOTES, 'UTF-8');
+            $escapedTgUrl = htmlspecialchars($tgUrl, ENT_QUOTES, 'UTF-8');
+
+            $whatsappSupportText = $waUrl !== ''
+                ? ' or <a href="' . $escapedWaUrl . '" target="_blank" style="mso-line-height-rule: exactly; text-decoration: none; color: ' . $escapedThemeColor . '; font-size: 14px;">WhatsApp</a>'
+                : '';
+            $telegramIconCell = $tgUrl !== ''
+                ? '<td align="center" valign="top" class="es-m-p6r" style="margin: 0; padding: 0 10px 0 0;"><a target="_blank" href="' . $escapedTgUrl . '" style="mso-line-height-rule: exactly; text-decoration: none; color: ' . $escapedThemeColor . '; font-size: 16px;"><img src="https://ejluzhs.stripocdn.email/content/assets/img/messenger-icons/logo-black/telegram-logo-black.png" alt="Telegram" width="30" height="30" title="Telegram" style="display: block; font-size: 16px; outline: none; text-decoration: none; margin: 0; border: 0;"/></a></td>'
+                : '';
+            $whatsappIconCell = $waUrl !== ''
+                ? '<td align="center" valign="top" style="margin: 0; padding: 0;"><a target="_blank" href="' . $escapedWaUrl . '" style="mso-line-height-rule: exactly; text-decoration: none; color: ' . $escapedThemeColor . '; font-size: 16px;"><img width="30" height="30" title="Whatsapp" src="https://ejluzhs.stripocdn.email/content/assets/img/messenger-icons/logo-black/whatsapp-logo-black.png" alt="Whatsapp" style="display: block; font-size: 16px; outline: none; text-decoration: none; margin: 0; border: 0;"/></a></td>'
+                : '';
+            $addressLine = $officeAddress !== ''
+                ? '<br/>' . htmlspecialchars($platformName, ENT_QUOTES, 'UTF-8') . ' LLC is a company registered in ' . htmlspecialchars($officeAddress, ENT_QUOTES, 'UTF-8') . '.'
+                : '';
             
             // Define all placeholders
             $replacements = [
@@ -474,11 +562,15 @@ class MailService
                 '{{msg}}' => $htmlMessage,
                 '{{warning_text}}' => $warningText,
                 '{{details_list}}' => '',
-                '{{address}}' => $keys['platform']['address'],
+                '{{address}}' => $officeAddress,
+                '{{address_line}}' => $addressLine,
                 '{{licensed_by}}' => $keys['platform']['licensed_by'],
                 '{{logo_link}}' => $logoLink,
                 '{{theme_color}}' => $themeColor,
-                '{{whatsapp_number}}' => 'https://wa.me/' .  $keys['platform']['whatsapp_number'],
+                '{{whatsapp_number}}' => $waUrl,
+                '{{whatsapp_support_text}}' => $whatsappSupportText,
+                '{{telegram_icon_cell}}' => $telegramIconCell,
+                '{{whatsapp_icon_cell}}' => $whatsappIconCell,
                 '{{live_chat}}' => 'https://' . $platformUrl . '/support',
                 '{{help_centre}}' => 'https://' . $platformUrl . '/help',
                 '{{terms}}' => 'https://' . $platformUrl . '/terms',

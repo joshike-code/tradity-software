@@ -109,7 +109,44 @@ class OfficeLocationService
         return self::formatRow($result);
     }
 
-    public static function createLocation($input)
+    public static function getFirstLocation(): ?array
+    {
+        $conn = Database::getConnection();
+        self::ensureTable($conn);
+
+        $sql = "SELECT id, country, country_code, state_province, address, map_url, date
+                FROM office_locations ORDER BY id ASC LIMIT 1";
+        $result = $conn->query($sql);
+        if (!$result) {
+            return null;
+        }
+        $row = $result->fetch_assoc();
+        if (!$row) {
+            return null;
+        }
+
+        return self::formatRow($row);
+    }
+
+    public static function getFirstFormattedAddress(): string
+    {
+        $loc = self::getFirstLocation();
+        if (!$loc) {
+            return '';
+        }
+
+        $parts = array_filter([
+            trim((string)($loc['address'] ?? '')),
+            trim((string)($loc['state_province'] ?? '')),
+            trim((string)($loc['country'] ?? '')),
+        ], function ($v) {
+            return $v !== '';
+        });
+
+        return implode(', ', $parts);
+    }
+
+    public static function insertLocation(array $input): bool
     {
         $conn = Database::getConnection();
         self::ensureTable($conn);
@@ -124,16 +161,21 @@ class OfficeLocationService
 
         $stmt = $conn->prepare("INSERT INTO office_locations (country, country_code, state_province, address, map_url, date) VALUES (?, ?, ?, ?, ?, ?)");
         if (!$stmt) {
-            Response::error('Failed to create office location', 500);
+            return false;
         }
 
         $stmt->bind_param("ssssss", $country, $countryCode, $stateProvince, $address, $mapUrl, $date);
+        $ok = $stmt->execute();
+        $stmt->close();
 
-        if ($stmt->execute()) {
-            $stmt->close();
+        return $ok;
+    }
+
+    public static function createLocation($input)
+    {
+        if (self::insertLocation(is_array($input) ? $input : [])) {
             self::getAllLocations();
         } else {
-            $stmt->close();
             Response::error('Failed to create office location', 500);
         }
     }

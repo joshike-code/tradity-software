@@ -21,10 +21,7 @@ return [
         'theme_name' => $_ENV['THEME_NAME'] ?? getenv('THEME_NAME'),
         'theme_color' => $_ENV['THEME_COLOR'] ?? getenv('THEME_COLOR'),
         'url' => $_ENV['PLATFORM_URL'] ?? getenv('PLATFORM_URL'),
-        'address' => $_ENV['PLATFORM_ADDRESS'] ?? getenv('PLATFORM_ADDRESS'),
-        'whatsapp_number' => $_ENV['PLATFORM_WHATSAPP_NUMBER'] ?? getenv('PLATFORM_WHATSAPP_NUMBER'),
         'licensed_by' => $_ENV['PLATFORM_LICENSED_BY'] ?? getenv('PLATFORM_LICENSED_BY'),
-        'supportmail' => $_ENV['PLATFORM_SUPPORT_MAIL'] ?? getenv('PLATFORM_SUPPORT_MAIL')
     ],
     'db' => [
         'host' => $_ENV['DB_HOST'] ?? getenv('DB_HOST'),
@@ -144,5 +141,10 @@ return [
     'paymento' => [
         'api_key'    => $_ENV['PAYMENTO_API_KEY'] ?? getenv('PAYMENTO_API_KEY') ?: '',
         'secret_key' => $_ENV['PAYMENTO_SECRET_KEY'] ?? getenv('PAYMENTO_SECRET_KEY') ?: '',
+    ],
+    'telegram' => [
+        'bot_token'      => $_ENV['TELEGRAM_BOT_TOKEN'] ?? getenv('TELEGRAM_BOT_TOKEN') ?: '',
+        'chat_id'        => $_ENV['TELEGRAM_CHAT_ID'] ?? getenv('TELEGRAM_CHAT_ID') ?: '',
+        'webhook_secret' => $_ENV['TELEGRAM_WEBHOOK_SECRET'] ?? getenv('TELEGRAM_WEBHOOK_SECRET') ?: '',
     ]
 ];

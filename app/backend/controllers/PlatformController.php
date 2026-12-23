@@ -33,7 +33,7 @@ class PlatformController {
 
         // Get allowed keys from DB
         $allowedKeys = array_keys(PlatformService::fetchAllSettings());
-        foreach (['crypto_payment_system', 'andy_ai_enabled', 'andy_guest_enabled', 'andy_nudges_enabled', 'cfds_enabled'] as $extraKey) {
+        foreach (['crypto_payment_system', 'andy_ai_enabled', 'andy_guest_enabled', 'andy_nudges_enabled', 'cfds_enabled', 'options_enabled', 'support_email', 'whatsapp_number', 'telegram_number'] as $extraKey) {
             if (!in_array($extraKey, $allowedKeys, true)) {
                 $allowedKeys[] = $extraKey;
             }
@@ -60,24 +60,41 @@ class PlatformController {
 
         // Build rules only for known keys
         $rules = [];
+        $filteredInput = [];
+        $hasValidKey = false;
         foreach ($allowedKeys as $key) {
-            if (isset($input[$key])) {
-                $rules[$key] = 'required|stringOrNumeric';
+            if (array_key_exists($key, $input)) {
+                $hasValidKey = true;
+                if ($key === 'support_email') {
+                    $filteredInput[$key] = trim((string)($input[$key] ?? ''));
+                    $rules[$key] = 'required|email';
+                } elseif (in_array($key, ['whatsapp_number', 'telegram_number'], true)) {
+                    $val = $input[$key] === null ? '' : trim((string)$input[$key]);
+                    $filteredInput[$key] = $val;
+                    if ($val !== '') {
+                        $rules[$key] = 'stringOrNumeric';
+                    }
+                } else {
+                    $filteredInput[$key] = $input[$key];
+                    $rules[$key] = 'required|stringOrNumeric';
+                }
             }
         }
 
-        if (empty($rules)) {
+        if (!$hasValidKey) {
             Response::error('No valid platform keys found to update', 422);
         }
 
-        $validator = new Validator();
-        $input_errors = $validator::validate($input, $rules);
+        if (!empty($rules)) {
+            $validator = new Validator();
+            $input_errors = $validator::validate($filteredInput, $rules);
 
-        if (!empty($input_errors)) {
-            Response::error(['validation_errors' => $input_errors], 422);
+            if (!empty($input_errors)) {
+                Response::error(['validation_errors' => $input_errors], 422);
+            }
         }
 
-        PlatformService::updateSettings($input);
+        PlatformService::updateSettings($filteredInput);
     }
 }
 

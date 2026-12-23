@@ -479,6 +479,18 @@ class CfdsTradeService
         if (class_exists('HookManager')) {
             HookManager::doAction('cfds.order.placed', $orderPayload);
         }
+        if ($accountType === 'real') {
+            try {
+                require_once __DIR__ . '/TelegramService.php';
+                $label = $isPending ? 'Pending CFD Order Placed' : 'CFD Order Opened';
+                TelegramService::notifyUserAction(
+                    'trading',
+                    $label,
+                    "Symbol: {$symbol}\nSide: " . strtoupper($side) . " ({$orderType})\nVolume: {$volume} lots | Leverage: 1:{$leverage}\nMargin: \$" . number_format($margin, 2),
+                    $userId
+                );
+            } catch (\Throwable $te) {}
+        }
         return $orderPayload;
     }
 
@@ -614,6 +626,18 @@ class CfdsTradeService
         ];
         if (class_exists('HookManager')) {
             HookManager::doAction('cfds.position.closed', $closePayload);
+        }
+        if ((string)$row['account_type'] === 'real') {
+            try {
+                require_once __DIR__ . '/TelegramService.php';
+                $pnlFormatted = ($pnl >= 0 ? '+$' : '-$') . number_format(abs((float)$pnl), 2);
+                TelegramService::notifyUserAction(
+                    'trading',
+                    'CFD Position Closed',
+                    "Symbol: {$row['symbol']}\nReason: {$closeReason}\nP&L: {$pnlFormatted}\nNew Balance: \$" . number_format($newBalance, 2),
+                    (int)$row['user_id']
+                );
+            } catch (\Throwable $te) {}
         }
         return $closePayload;
     }

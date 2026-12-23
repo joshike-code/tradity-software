@@ -19,7 +19,6 @@ class PlatformService {
         $settings = self::fetchAllSettings(true);
 
         // my defaults
-        $settings['whatsapp_number'] = $keys['platform']['whatsapp_number'];
         $settings['passkey'] = $keys['degiant']['passkey'];
 
         $keyId = !empty($keys['razorpay']['key_id']) ? trim($keys['razorpay']['key_id']) : '';
@@ -194,8 +193,27 @@ class PlatformService {
             $settings['options_enabled'] = in_array($rawOpts, ['1', 'true', 'yes', 'on'], true) ? '1' : '0';
         }
 
+        foreach (['support_email', 'whatsapp_number', 'telegram_number'] as $contactKey) {
+            $settings[$contactKey] = trim((string)($settings[$contactKey] ?? ''));
+        }
+
         self::$cache = $settings;
         return $settings;
+    }
+
+    public static function getSupportEmail(): string
+    {
+        return trim((string)(self::getSetting('support_email', '') ?? ''));
+    }
+
+    public static function getWhatsappNumber(): string
+    {
+        return trim((string)(self::getSetting('whatsapp_number', '') ?? ''));
+    }
+
+    public static function getTelegramNumber(): string
+    {
+        return trim((string)(self::getSetting('telegram_number', '') ?? ''));
     }
 
     public static function isCfdsEnabled(bool $fresh = true): bool
@@ -212,8 +230,7 @@ class PlatformService {
         return in_array($raw, ['1', 'true', 'yes', 'on'], true);
     }
 
-    // DYNAMIC to allow me add in db and still update via frontend
-    public static function updateSettings($settings)
+    public static function upsertSettings(array $settings): array
     {
         $conn = Database::getConnection();
         $checkStmt  = $conn->prepare("SELECT COUNT(*) AS cnt FROM platform WHERE `key` = ?");
@@ -260,7 +277,13 @@ class PlatformService {
         $updateStmt->close();
         $insertStmt->close();
 
-        $platformData = self::fetchAllSettings(true);
+        return self::fetchAllSettings(true);
+    }
+
+    // DYNAMIC to allow me add in db and still update via frontend
+    public static function updateSettings($settings)
+    {
+        $platformData = self::upsertSettings(is_array($settings) ? $settings : []);
         Response::success($platformData);
     }
 }

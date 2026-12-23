@@ -1,22 +1,27 @@
 # tradity-software
+
 **Traditi** Professional broker php software for trading financial markets. Designed to operate similarly to popular brokers like Octa Fx.
+
 # 💼 Traditi Software
 
 This software was built by [Joshike-code](https://github.com/joshike-code) for **Degiant Software**.
 
 Official website: https://degiantstore.live
-Live demo: https://tradity.degiantstore.live
+Live demo: https://traditi.degiantstore.live
 
 ---
 
 ## 🚀 Features
 
 - ✅ PHP API backend (connect via `/app/backend/api/`)
-- ✅ Websocket server for live trade (Rachet/React PHP)
+- ✅ Websocket server for live trade, real-time notifications, live chat and more (Rachet/React PHP)
+- ✅ Powerful AI features with deepseek api (custom extensions builder, AI chat support, AI trading analysis and more)
+- ✅ Advanced trading charts and trading tools integration
 - ✅ ES6 JavaScript frontend (bundled with Webpack, transpiled with Babel)
 - ✅ JWT-based secure authentication
 - ✅ MySQL database
 - ✅ Modular admin system: Superadmin + multiple Admins with specific permissions
+- ✅ Cpanel compatible (shared hosting & VPS)
 - ✅ SPA (Single Page Application) experience
 - ✅ Installable PWA (Progressive Web App)
 - ✅ Service worker for better frontend caching
@@ -31,10 +36,10 @@ Live demo: https://tradity.degiantstore.live
 ### Step-by-step Setup:
 
 1. **Create a MySQL database**  
-   Note down your:  
-   - DB name  
-   - DB user  
-   - DB password  
+   Note down your:
+   - DB name
+   - DB user
+   - DB password
 
 2. **Visit your app’s domain in the browser with '/app/'**  
    Example: `https://yourdomain.com/app/`  
@@ -57,29 +62,30 @@ Live demo: https://tradity.degiantstore.live
    - Password: 1234
 
 7. **Set your Degiant Passkey**  
-You will be prompted to input a **License key** after login.  
-Obtain this from your merchant after purchasing the software.
+   You will be prompted to input a **License key** after login.  
+   Obtain this from your merchant after purchasing the software.
 
 8. **Configure Mail Settings**  
-Go to **Admin Settings** and configure mail settings to enable OTP verification for new users.
+   Go to **Admin Settings** and configure mail settings to enable OTP verification for new users.
 
 9. **Set Up Cron**  
-Add the 2 scripts below to your server’s cron scheduler (every 5 minutes):
+   Add the 2 scripts below to your server’s cron scheduler (every 5 minutes):
    - app/backend/cron/cron_update.php (For email queue and other functional system iterations)
    - app/backend/websocket/start_websocket.sh (To keep the websocket server alive on cpanel)
-> Get the full and correct path as well as instructions for your cron setup by visiting `https://yourdomain.com/app/backend/websocket/get_cron_commands.php`
+     > Get the full and correct path as well as instructions for your cron setup by visiting `https://yourdomain.com/app/backend/websocket/get_cron_commands.php`
 
 10. **Configure API Keys**  
-Configure your API keys in **Admin Settings** for realtime price data and chart history. Get them at:
-   - Finnhub: `finnhub.io`
-   - Twelve Data: `twelvedata.com`
-> **Important:** Do not use the same API keys on multiple Traditi softwares. One key per Traditi software
+    Configure your API keys in **Admin Settings** for realtime price data and AI features. Get them at:
+
+- Finnhub: `finnhub.io`
+- Deepseek: `platform.deepseek.com`
+  > **Important:** Do not use the same API keys on multiple Traditi softwares. One key per Traditi software
 
 11. **Use European Servers!**  
-The software also uses binance API which might fail if you do not use a shared hosting/VPS server located in Europe.
+    The software also uses binance API which might fail if you do not use a shared hosting/VPS server located in Europe.
 
 12. **Done!**  
- You can now use your Traditi platform. Be sure to update it when prompted.
+    You can now use your Traditi platform. Be sure to update it when prompted.
 
 ---
 
@@ -107,14 +113,13 @@ These logs can help you diagnose any issues in the app.
 Your backend API base URL:
 https://yourdomain.com/app/backend/api
 
-
 Supports methods: `GET`, `POST`, `PUT`, `DELETE`
 
 ---
 
 ## 📬 Support
 
-For assistance, open an [Issue](https://github.com/joshike-code/tradity-software/issues)  
+For assistance, open an [Issue](https://github.com/joshike-code/tradity-software/issues)
 
 ---
 

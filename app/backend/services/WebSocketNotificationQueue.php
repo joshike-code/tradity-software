@@ -99,6 +99,20 @@ class WebSocketNotificationQueue
         }
     }
 
+    public static function queueChatEnded(array $ended)
+    {
+        try {
+            self::addToQueue([
+                'type'      => 'crm_chat_ended',
+                'ended'     => $ended,
+                'timestamp' => time(),
+                'queued_at' => microtime(true),
+            ]);
+        } catch (\Throwable $e) {
+            error_log("WebSocketNotificationQueue::queueChatEnded - " . $e->getMessage());
+        }
+    }
+
     public static function queueOptionsBalanceUpdate(int $userId, string $accountHash, string $accountType, float $balance)
     {
         try {
