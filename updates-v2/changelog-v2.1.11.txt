@@ -1,0 +1,2 @@
+*Added new mail client for managing support mail in admin panel
+*Added new advanced CRM system with 360-degree view of clients and prospects
