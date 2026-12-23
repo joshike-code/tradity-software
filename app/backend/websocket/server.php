@@ -16,6 +16,9 @@ require_once __DIR__ . '/../core/response.php';
 require_once __DIR__ . '/../utility/Logger.php';
 require_once __DIR__ . '/../services/WebSocketNotificationQueue.php';
 require_once __DIR__ . '/../services/ChatService.php';
+require_once __DIR__ . '/../services/SupportMailService.php';
+require_once __DIR__ . '/../services/CrmTrackingService.php';
+require_once __DIR__ . '/../services/OnlineActivityService.php';
 require_once __DIR__ . '/FinnhubWebSocketClient.php';
 require_once __DIR__ . '/options/OptionsWsHandler.php';
 require_once __DIR__ . '/cfds/CfdsWsHandler.php';
@@ -47,6 +50,16 @@ class TradingWebSocketServer implements MessageComponentInterface
 
         $this->cfdsHandler = new CfdsWsHandler($this->clients, $getAuthClientsFn);
         Logger::info("CFDs Trade v2 handler initialized");
+
+        // Clear any ghost 'online' rows left behind by a prior crash/restart
+        try {
+            $cleared = OnlineActivityService::resetAllOnlineStatusesOnServerBoot();
+            if ($cleared > 0) {
+                Logger::info("Reset {$cleared} stale online account status(es) on boot");
+            }
+        } catch (\Throwable $e) {
+            Logger::error("Online status boot reset error: " . $e->getMessage());
+        }
     }
 
     public function getOptionsHandler(): OptionsWsHandler
@@ -155,6 +168,9 @@ class TradingWebSocketServer implements MessageComponentInterface
                     break;
 
                 case 'ping':
+                    if (!empty($from->userId) && !$this->isAdminConnection($from)) {
+                        $this->updateDbUserActivityThrottled((int)$from->userId, $from->presenceStatus ?? 'online');
+                    }
                     $from->send(json_encode(['type' => 'pong']));
                     break;
 
@@ -249,6 +265,7 @@ class TradingWebSocketServer implements MessageComponentInterface
                 Logger::info("User {$userId} authenticated (Role: {$conn->userRole})");
 
                 if ($conn->userRole === 'user') {
+                    $conn->presenceStatus = 'online';
                     $this->broadcastUserStatus($userId, 'online');
                     if ($this->optionsHandler) {
                         $this->optionsHandler->onAuthenticated($conn);
@@ -278,14 +295,24 @@ class TradingWebSocketServer implements MessageComponentInterface
         $onlineUsersSnapshot = [];
         foreach ($this->authenticatedClients as $userId => $userConns) {
             if (!empty($userConns)) {
+                $bestStatus = null;
                 foreach ($userConns as $uConn) {
                     if (isset($uConn->userRole) && $uConn->userRole === 'user') {
-                        $onlineUsersSnapshot[] = [
-                            'user_id'       => $userId,
-                            'online_status' => 'online',
-                        ];
-                        break;
+                        $st = in_array($uConn->presenceStatus ?? 'online', ['online', 'away'], true)
+                            ? ($uConn->presenceStatus ?? 'online')
+                            : 'online';
+                        if ($st === 'online') {
+                            $bestStatus = 'online';
+                            break;
+                        }
+                        $bestStatus = $st;
                     }
+                }
+                if ($bestStatus !== null) {
+                    $onlineUsersSnapshot[] = [
+                        'user_id'       => $userId,
+                        'online_status' => $bestStatus,
+                    ];
                 }
             }
         }
@@ -309,24 +336,40 @@ class TradingWebSocketServer implements MessageComponentInterface
         $now = time();
         $lastUpdate = $this->lastDbActivityUpdates[$userId] ?? 0;
 
-        if (($now - $lastUpdate) >= 60 || $status === 'offline') {
+        if (($now - $lastUpdate) >= 50 || $status === 'offline') {
             $this->lastDbActivityUpdates[$userId] = $now;
             try {
-                $dbConn = Database::ensureConnection();
-                $currentTime = gmdate('Y-m-d H:i:s');
-                $stmt = $dbConn->prepare("
-                    UPDATE accounts
-                    SET online_status = ?, last_heartbeat = ?, last_activity = ?
-                    WHERE user_id = ? AND id_hash = (SELECT current_account FROM users WHERE id = ?)
-                ");
-                if ($stmt) {
-                    $stmt->bind_param("sssii", $status, $currentTime, $currentTime, $userId, $userId);
-                    $stmt->execute();
-                    $stmt->close();
-                }
+                OnlineActivityService::touchUserPresence((int)$userId, (string)$status);
             } catch (\Throwable $e) {
                 Logger::error("Online activity DB sync error for user {$userId}: " . $e->getMessage());
             }
+        }
+    }
+
+    public function syncPresenceHeartbeats(): void
+    {
+        try {
+            foreach ($this->authenticatedClients as $userId => $userConns) {
+                if (empty($userConns)) continue;
+                $bestStatus = null;
+                foreach ($userConns as $uConn) {
+                    if (($uConn->userRole ?? '') === 'user') {
+                        $st = ($uConn->presenceStatus ?? 'online') === 'away' ? 'away' : 'online';
+                        if ($st === 'online') {
+                            $bestStatus = 'online';
+                            break;
+                        }
+                        $bestStatus = $st;
+                    }
+                }
+                if ($bestStatus !== null) {
+                    OnlineActivityService::touchUserPresence((int)$userId, $bestStatus);
+                    $this->lastDbActivityUpdates[$userId] = time();
+                }
+            }
+            OnlineActivityService::cleanupStaleStatusesQuiet(180);
+        } catch (\Throwable $e) {
+            Logger::error("Presence heartbeat sync error: " . $e->getMessage());
         }
     }
 
@@ -360,7 +403,27 @@ class TradingWebSocketServer implements MessageComponentInterface
             return;
         }
         $status = isset($data['status']) && in_array($data['status'], ['online', 'away', 'offline'], true) ? $data['status'] : 'online';
-        $this->broadcastUserStatus($conn->userId, $status);
+        $uid = (int)$conn->userId;
+
+        if ($status === 'offline') {
+            // Multi-tab safe: do not mark offline while another tab is still connected
+            $activeConns = $this->authenticatedClients[$uid] ?? [];
+            if (count($activeConns) > 1) {
+                return;
+            }
+        } else {
+            $conn->presenceStatus = $status;
+            // If any other tab of this user is actively 'online', keep overall status 'online'
+            if ($status === 'away') {
+                foreach ($this->authenticatedClients[$uid] ?? [] as $other) {
+                    if ($other !== $conn && ($other->presenceStatus ?? '') === 'online') {
+                        return;
+                    }
+                }
+            }
+        }
+
+        $this->broadcastUserStatus($uid, $status);
     }
 
     private function handleUserActivity(ConnectionInterface $conn, $data): void
@@ -385,6 +448,24 @@ class TradingWebSocketServer implements MessageComponentInterface
 
         $this->broadcastUserStatus($conn->userId, 'online');
         $this->sendToSubscribedAdmins((int)$conn->userId, $activityMsg);
+
+        // Persist page views & friction signals into crm_page_visits
+        if (in_array($conn->latestAction, ['page_view', 'friction_signal'], true)) {
+            try {
+                $details = is_array($conn->latestDetails) ? $conn->latestDetails : [];
+                CrmTrackingService::recordEvents([[
+                    'event_type'    => $conn->latestAction === 'friction_signal' ? 'friction' : 'page_view',
+                    'page_slug'     => (string)($details['slug'] ?? ''),
+                    'page_title'    => (string)$conn->latestPage,
+                    'page_category' => (string)($details['category'] ?? ''),
+                    'url_path'      => (string)($details['url'] ?? ''),
+                    'metadata'      => $details,
+                    'timestamp'     => time(),
+                ]], (int)$conn->userId, null);
+            } catch (\Throwable $te) {
+                error_log("WebSocket CrmTrackingService error: " . $te->getMessage());
+            }
+        }
     }
 
     private function isAdminConnection(ConnectionInterface $conn): bool
@@ -787,6 +868,8 @@ class TradingWebSocketServer implements MessageComponentInterface
                     $this->notifyQueuedChatMessage($notification);
                 } elseif ($nType === 'crm_escalation_alert') {
                     $this->notifyCrmEscalationAlert($notification);
+                } elseif ($nType === 'crm_support_mail_alert') {
+                    $this->notifyCrmSupportMailAlert($notification);
                 } elseif ($nType === 'crm_chat_ended') {
                     $this->notifyQueuedChatEnded($notification);
                 } elseif ($nType === 'in_app_notification') {
@@ -860,6 +943,13 @@ class TradingWebSocketServer implements MessageComponentInterface
         $esc = $notification['escalation'] ?? null;
         if (!is_array($esc)) return;
         $this->sendToAllAdmins(json_encode(['type' => 'crm_escalation_alert', 'escalation' => $esc]));
+    }
+
+    private function notifyCrmSupportMailAlert($notification): void
+    {
+        $mail = $notification['mail'] ?? null;
+        if (!is_array($mail)) return;
+        $this->sendToAllAdmins(json_encode(['type' => 'crm_support_mail_alert', 'mail' => $mail]));
     }
 
     private function notifyQueuedChatEnded($notification): void
@@ -1067,6 +1157,20 @@ if (php_sapi_name() === 'cli') {
     $loop->addPeriodicTimer(86400, function () use ($tradingServer) {
         $tradingServer->getOptionsHandler()->cleanOldCandles(14);
         $tradingServer->getCfdsHandler()->cleanOldCandles(14);
+    });
+
+    // Background support mail sync + presence heartbeat sweep every 60s
+    $loop->addPeriodicTimer(60, function () use ($tradingServer) {
+        try {
+            $tradingServer->syncPresenceHeartbeats();
+        } catch (\Throwable $e) {
+            error_log("WebSocket presence sync error: " . $e->getMessage());
+        }
+        try {
+            SupportMailService::syncMailboxIfDue(55);
+        } catch (\Throwable $e) {
+            error_log("WebSocket support mail sync error: " . $e->getMessage());
+        }
     });
 
     register_shutdown_function(function () use ($pidFile) {

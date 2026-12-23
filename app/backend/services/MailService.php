@@ -162,7 +162,9 @@ class MailService
             error_log("MailService::sendContactFormToAdmin Telegram hook error: " . $te->getMessage());
         }
 
-        return self::sendEmail($adminEmail, $subject, $body);
+        return self::sendEmail($adminEmail, $subject, $body, true, [
+            'X-Platform-Mail-Category' => 'contact_form',
+        ]);
     }
 
     public static function sendMailToSelectUser(string $message, string $subject, string $userName, string $toEmail): bool
@@ -379,7 +381,10 @@ class MailService
             $body .= "This is an automated notification. Do not reply.";
             
             // Send plain text email without template
-            return self::sendEmail($adminEmail, $subject, $body, false);
+            return self::sendEmail($adminEmail, $subject, $body, false, [
+                'X-Platform-Mail-Category' => 'admin_notification',
+                'Auto-Submitted'           => 'auto-generated',
+            ]);
             
         } catch (Exception $e) {
             error_log("MailService::sendAdminNotification - " . $e->getMessage());
@@ -452,7 +457,10 @@ class MailService
                 </p>
             ";
 
-            return self::sendEmail($supportEmail, $subject, $htmlMessage, true);
+            return self::sendEmail($supportEmail, $subject, $htmlMessage, true, [
+                'X-Platform-Mail-Category' => 'admin_notification',
+                'Auto-Submitted'           => 'auto-generated',
+            ]);
         } catch (Exception $e) {
             error_log("MailService::sendCrmEscalationEmail - " . $e->getMessage());
             return false;
@@ -464,7 +472,7 @@ class MailService
         return self::sendEmail($toEmail, $subject, $htmlMessage, $useTemplate);
     }
 
-    private static function sendEmail(string $toEmail, string $subject, string $htmlMessage, bool $useTemplate = true): bool
+    private static function sendEmail(string $toEmail, string $subject, string $htmlMessage, bool $useTemplate = true, array $customHeaders = []): bool
     {
         try {
             if (class_exists('HookManager')) {
@@ -497,6 +505,11 @@ class MailService
             $mail = self::configureMailer();
             $mail->addAddress($toEmail);
             $mail->Subject = $subject;
+            foreach ($customHeaders as $headerName => $headerValue) {
+                if (is_string($headerName) && $headerName !== '' && is_string($headerValue) && $headerValue !== '') {
+                    $mail->addCustomHeader($headerName, $headerValue);
+                }
+            }
             
             // If not using template, send as plain text
             if (!$useTemplate) {

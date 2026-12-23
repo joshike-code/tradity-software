@@ -84,12 +84,33 @@ class MailerController {
             $user = $result->fetch_assoc();
             $email = $user['email'];
             $userName = trim(($user['fname'] ?? '') . ' ' . ($user['lname'] ?? '')) ?: 'Trader';
-            $status = MailService::sendMailToSelectUser($input['body'], $input['subject'], $userName, $email);
-            if(!$status) {
-                if($input['send_in_app']) {
-                    Response::error('In app messages sent but failed to send email', 500);
+
+            $sentViaSupport = false;
+            try {
+                require_once __DIR__ . '/../services/SupportMailService.php';
+                if (SupportMailService::isSmtpConfigured()) {
+                    SupportMailService::sendSupportEmail([
+                        'to_email'       => $email,
+                        'to_name'        => $userName,
+                        'subject'        => (string)$input['subject'],
+                        'body'           => (string)$input['body'],
+                        'linked_user_id' => (int)$user_id,
+                        'send_in_app'    => false, // already saved above if requested
+                    ], (int)($_SESSION['user_id'] ?? 0));
+                    $sentViaSupport = true;
                 }
-                Response::error('Failed to send email', 500);
+            } catch (\Throwable $se) {
+                error_log('MailerController::mailUser SupportMailService error: ' . $se->getMessage());
+            }
+
+            if (!$sentViaSupport) {
+                $status = MailService::sendMailToSelectUser($input['body'], $input['subject'], $userName, $email);
+                if(!$status) {
+                    if($input['send_in_app']) {
+                        Response::error('In app messages sent but failed to send email', 500);
+                    }
+                    Response::error('Failed to send email', 500);
+                }
             }
         }
 

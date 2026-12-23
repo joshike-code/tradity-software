@@ -9,6 +9,120 @@ require_once __DIR__ . '/../core/response.php';
 
 class OnlineActivityService
 {
+    public const ONLINE_TTL_SECONDS = 150;
+
+    public static function getCutoffUtc(int $ttlSeconds = self::ONLINE_TTL_SECONDS): string
+    {
+        return gmdate('Y-m-d H:i:s', time() - max(30, $ttlSeconds));
+    }
+
+    /**
+     * Authoritative, quiet presence writer for WebSocket, HTTP fallback & multi-account safety.
+     * - On 'offline': marks ALL account rows for the user offline.
+     * - On 'online'/'away': updates the active account row and marks any other account rows offline
+     *   so switching accounts never leaves orphan 'online' records behind.
+     */
+    public static function touchUserPresence(int $userId, string $status = 'online'): void
+    {
+        if ($userId <= 0) {
+            return;
+        }
+        $normalized = in_array($status, ['online', 'away', 'offline'], true) ? $status : 'online';
+        $conn = Database::ensureConnection();
+        $now = gmdate('Y-m-d H:i:s');
+
+        if ($normalized === 'offline') {
+            $st = $conn->prepare("UPDATE accounts SET online_status = 'offline', last_heartbeat = ? WHERE user_id = ?");
+            if ($st) {
+                $st->bind_param('si', $now, $userId);
+                $st->execute();
+                $st->close();
+            }
+            return;
+        }
+
+        $targetHash = '';
+        $uSt = $conn->prepare("SELECT current_account, current_options_account FROM users WHERE id = ? LIMIT 1");
+        if ($uSt) {
+            $uSt->bind_param('i', $userId);
+            $uSt->execute();
+            $uRow = $uSt->get_result()->fetch_assoc();
+            $uSt->close();
+            $targetHash = trim((string)($uRow['current_account'] ?? ''));
+            if ($targetHash === '') {
+                $targetHash = trim((string)($uRow['current_options_account'] ?? ''));
+            }
+        }
+        if ($targetHash === '') {
+            $aSt = $conn->prepare("SELECT id_hash FROM accounts WHERE user_id = ? ORDER BY id ASC LIMIT 1");
+            if ($aSt) {
+                $aSt->bind_param('i', $userId);
+                $aSt->execute();
+                $aRow = $aSt->get_result()->fetch_assoc();
+                $aSt->close();
+                $targetHash = trim((string)($aRow['id_hash'] ?? ''));
+            }
+        }
+
+        if ($targetHash !== '') {
+            $up = $conn->prepare("UPDATE accounts SET online_status = ?, last_heartbeat = ?, last_activity = ? WHERE user_id = ? AND id_hash = ?");
+            if ($up) {
+                $up->bind_param('sssis', $normalized, $now, $now, $userId, $targetHash);
+                $up->execute();
+                $up->close();
+            }
+            $cl = $conn->prepare("UPDATE accounts SET online_status = 'offline' WHERE user_id = ? AND id_hash != ? AND online_status != 'offline'");
+            if ($cl) {
+                $cl->bind_param('is', $userId, $targetHash);
+                $cl->execute();
+                $cl->close();
+            }
+        }
+
+        try {
+            $conn->query("UPDATE crm_client_profiles SET last_seen_at = '{$now}', updated_at = '{$now}' WHERE user_id = {$userId}");
+        } catch (\Throwable $e) {
+            // Non-fatal
+        }
+    }
+
+    public static function cleanupStaleStatusesQuiet(int $ttlSeconds = 180): int
+    {
+        try {
+            $conn = Database::ensureConnection();
+            $cutoff = self::getCutoffUtc($ttlSeconds);
+            $stmt = $conn->prepare(
+                "UPDATE accounts
+                 SET online_status = 'offline'
+                 WHERE online_status != 'offline'
+                   AND (last_heartbeat IS NULL OR last_heartbeat < ?)"
+            );
+            if (!$stmt) {
+                return 0;
+            }
+            $stmt->bind_param('s', $cutoff);
+            $stmt->execute();
+            $affected = (int)$stmt->affected_rows;
+            $stmt->close();
+            return $affected;
+        } catch (\Throwable $e) {
+            error_log('OnlineActivityService::cleanupStaleStatusesQuiet error: ' . $e->getMessage());
+            return 0;
+        }
+    }
+
+    public static function resetAllOnlineStatusesOnServerBoot(): int
+    {
+        try {
+            $conn = Database::ensureConnection();
+            $conn->query("UPDATE accounts SET online_status = 'offline' WHERE online_status != 'offline'");
+            return (int)$conn->affected_rows;
+        } catch (\Throwable $e) {
+            error_log('OnlineActivityService::resetAllOnlineStatusesOnServerBoot error: ' . $e->getMessage());
+            return 0;
+        }
+    }
+
     /**
      * Update account's online status
      * 
@@ -265,51 +379,54 @@ class OnlineActivityService
     public static function getOnlineUsersCount() {
         try {
             $conn = Database::getConnection();
-            
-            // Consider accounts offline if no heartbeat in last 2 minutes
-            $two_minutes_ago = gmdate('Y-m-d H:i:s', strtotime('-2 minutes'));
-            
+
+            // Consider accounts offline if no heartbeat within ONLINE_TTL_SECONDS (and exclude admins)
+            $cutoff = self::getCutoffUtc(self::ONLINE_TTL_SECONDS);
+
             $stmt = $conn->prepare("
-                SELECT COUNT(DISTINCT a.user_id) as count 
+                SELECT COUNT(DISTINCT a.user_id) as count
                 FROM accounts a
-                WHERE a.online_status IN ('online', 'away') 
-                AND a.last_heartbeat > ?
+                INNER JOIN users u ON u.id = a.user_id
+                WHERE u.role = 'user'
+                  AND a.online_status IN ('online', 'away')
+                  AND a.last_heartbeat IS NOT NULL
+                  AND a.last_heartbeat > ?
             ");
-            $stmt->bind_param("s", $two_minutes_ago);
+            $stmt->bind_param("s", $cutoff);
             $stmt->execute();
             $result = $stmt->get_result();
             $row = $result->fetch_assoc();
 
-            return (int) $row['count'];
+            return (int)($row['count'] ?? 0);
         } catch (Exception $e) {
             error_log("OnlineActivityService::getOnlineUsersCount - " . $e->getMessage());
-            Response::error('Failed to get online users count', 500);
+            return 0;
         }
     }
 
     public static function markOffline($user_id) {
         try {
             $conn = Database::getConnection();
-            
-            // Get user's current account
+
             $stmt = $conn->prepare("SELECT current_account FROM users WHERE id = ?");
             $stmt->bind_param("i", $user_id);
             $stmt->execute();
             $result = $stmt->get_result();
-            
+
             if ($result->num_rows === 0) {
                 Response::error('User not found', 404);
                 return;
             }
-            
+
             $user = $result->fetch_assoc();
             $account_id_hash = $user['current_account'];
-            
+
             $current_time = gmdate('Y-m-d H:i:s');
             $status = 'offline';
-            
-            $stmt = $conn->prepare("UPDATE accounts SET online_status = ?, last_heartbeat = ? WHERE id_hash = ? AND user_id = ?");
-            $stmt->bind_param("sssi", $status, $current_time, $account_id_hash, $user_id);
+
+            // Mark ALL accounts for this user offline so no orphan rows remain online
+            $stmt = $conn->prepare("UPDATE accounts SET online_status = ?, last_heartbeat = ? WHERE user_id = ?");
+            $stmt->bind_param("ssi", $status, $current_time, $user_id);
             
             if ($stmt->execute()) {
                 if (class_exists('HookManager')) {

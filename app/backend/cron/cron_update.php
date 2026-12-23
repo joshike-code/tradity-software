@@ -170,4 +170,63 @@ try {
     error_log("Cron Server Restart Error: " . $e->getMessage());
 }
 
-echo "Cron update job finished at " . date('Y-m-d H:i:s') . "\n";
+// -------------------------------------------------------------
+// 4. Support Mail Inbox Sync
+// -------------------------------------------------------------
+try {
+    require_once __DIR__ . '/../services/SupportMailService.php';
+    echo "\nChecking Support Mail inbox...\n";
+    $mailSync = SupportMailService::syncMailboxIfDue(55);
+    if (!empty($mailSync['skipped'])) {
+        echo "Support Mail sync skipped (" . ($mailSync['reason'] ?? 'not_due') . ").\n";
+    } elseif (!empty($mailSync['ok'])) {
+        echo "Support Mail synced: " . (int)($mailSync['inbox_added'] ?? 0) . " inbox, "
+            . (int)($mailSync['spam_blocked'] ?? 0) . " spam filtered.\n";
+    } else {
+        echo "Support Mail sync error: " . ($mailSync['error'] ?? 'Unknown error') . "\n";
+    }
+} catch (Throwable $e) {
+    echo "ERROR during Support Mail sync: " . $e->getMessage() . "\n";
+    error_log("Cron Support Mail Sync Error: " . $e->getMessage());
+}
+
+// -------------------------------------------------------------
+// 5. DeepSeek CRM 360° Sync, Automations, 90-Day Visit Prune & Daily Telegram Digest
+// -------------------------------------------------------------
+try {
+    require_once __DIR__ . '/../services/CrmTrackingService.php';
+    require_once __DIR__ . '/../services/CrmProfileService.php';
+    require_once __DIR__ . '/../services/CrmAiService.php';
+    require_once __DIR__ . '/../services/CrmAutomationService.php';
+
+    echo "\nRunning DeepSeek CRM 360° sync...\n";
+    $metricsUpdated = CrmProfileService::refreshAllActiveMetrics(60);
+    echo "CRM metrics refreshed for {$metricsUpdated} user(s).\n";
+
+    $aiBatch = CrmAiService::processDirtyProfilesBatch(6);
+    echo "CRM AI dossiers updated: " . (int)($aiBatch['processed'] ?? 0) . "\n";
+
+    $autoRes = CrmAutomationService::runScheduledPass(8);
+    echo "CRM automations: " . (int)($autoRes['triggered'] ?? 0) . " triggered (" . (int)($autoRes['suggested'] ?? 0) . " suggested, " . (int)($autoRes['auto_sent'] ?? 0) . " sent).\n";
+
+    $pruned = CrmTrackingService::pruneOldVisits(90, false);
+    if ($pruned > 0) {
+        echo "CRM page visits pruned (>90d): {$pruned} row(s).\n";
+    }
+
+    require_once __DIR__ . '/../services/OnlineActivityService.php';
+    $staleOnline = OnlineActivityService::cleanupStaleStatusesQuiet(180);
+    if ($staleOnline > 0) {
+        echo "Stale online statuses cleaned up: {$staleOnline} account(s).\n";
+    }
+
+    $tgBrief = CrmAiService::sendDailyTelegramBriefingIfDue(false);
+    if (!empty($tgBrief['sent'])) {
+        echo "Daily DeepSeek CRM executive briefing sent to Telegram.\n";
+    }
+} catch (Throwable $e) {
+    echo "ERROR during DeepSeek CRM 360° sync: " . $e->getMessage() . "\n";
+    error_log("Cron CRM 360 Sync Error: " . $e->getMessage());
+}
+
+echo "Cron update job finished at " . date('Y-m-d H:i:s') . "\n";

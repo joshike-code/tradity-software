@@ -6,6 +6,7 @@
  */
 
 require_once __DIR__ . '/../config/db.php';
+require_once __DIR__ . '/OnlineActivityService.php';
 
 class ChatService {
 
@@ -1370,6 +1371,13 @@ class ChatService {
         $conn->query("UPDATE chat_messages SET user_id = {$userId} WHERE session_id = {$sid} AND user_id IS NULL");
         $conn->query("UPDATE chat_escalations SET user_id = {$userId} WHERE session_id = {$sid} AND user_id IS NULL");
 
+        try {
+            require_once __DIR__ . '/CrmTrackingService.php';
+            CrmTrackingService::linkGuestVisitsToUser($cleanToken, $userId);
+        } catch (\Throwable $e) {
+            error_log("ChatService::linkGuestSessionToUser visit link error: " . $e->getMessage());
+        }
+
         return self::getSessionById($sid);
     }
 
@@ -1429,6 +1437,7 @@ class ChatService {
     public static function getAdminConversations(int $limit = 60): array {
         $conn = Database::ensureConnection();
         $limit = max(1, min(100, $limit));
+        $onlineCutoff = OnlineActivityService::getCutoffUtc();
 
         $sql = "
             SELECT
@@ -1449,7 +1458,13 @@ class ChatService {
                 p.name AS persona_name,
                 p.role AS persona_role,
                 p.avatar AS persona_avatar,
-                COALESCE(acc.online_status, 'offline') AS online_status,
+                CASE
+                    WHEN acc.online_status IN ('online', 'away')
+                     AND acc.last_heartbeat IS NOT NULL
+                     AND acc.last_heartbeat > '{$onlineCutoff}'
+                    THEN acc.online_status
+                    ELSE 'offline'
+                END AS online_status,
                 lm.sender AS last_sender,
                 lm.message AS last_message,
                 lm.created_at AS msg_created_at,
@@ -2070,11 +2085,101 @@ class ChatService {
                     $context['plans'][] = $catRow;
                 }
             }
+
+            // Cross-channel CRM 360° context (visited pages + recent support mails + AI summary)
+            $crmRes = @$conn->query("SELECT ai_summary, recommended_plan_slug, plan_funding_gap, plan_readiness_score, lifecycle_stage FROM crm_client_profiles WHERE user_id = {$userId} LIMIT 1");
+            if ($crmRes && ($crmRow = $crmRes->fetch_assoc())) {
+                $context['crm_ai_summary'] = (string)($crmRow['ai_summary'] ?? '');
+                $context['recommended_plan_slug'] = $crmRow['recommended_plan_slug'];
+                $context['plan_funding_gap'] = round((float)($crmRow['plan_funding_gap'] ?? 0), 2);
+                $context['plan_readiness_score'] = (int)($crmRow['plan_readiness_score'] ?? 0);
+                $context['lifecycle_stage'] = (string)($crmRow['lifecycle_stage'] ?? '');
+            }
+            $pvRes = @$conn->query("SELECT page_title, page_category, event_type, dwell_seconds, visited_at FROM crm_page_visits WHERE user_id = {$userId} ORDER BY visited_at DESC, id DESC LIMIT 6");
+            if ($pvRes) {
+                $context['recent_visited_pages'] = [];
+                while ($pvr = $pvRes->fetch_assoc()) {
+                    $context['recent_visited_pages'][] = $pvr;
+                }
+            }
+            $smRes = @$conn->query("SELECT direction, subject, mail_date FROM support_mail_messages WHERE linked_user_id = {$userId} AND folder != 'trash' ORDER BY mail_date DESC, id DESC LIMIT 3");
+            if ($smRes) {
+                $context['recent_support_mails'] = [];
+                while ($smr = $smRes->fetch_assoc()) {
+                    $context['recent_support_mails'][] = $smr;
+                }
+            }
         } catch (\Throwable $e) {
             error_log("ChatService::getFullUserContextForAndy warning: " . $e->getMessage());
         }
 
         return $context;
+    }
+
+    public static function sendProactiveAiNudge(int $userId, string $message, array $meta = []): array
+    {
+        $message = trim($message);
+        if ($userId <= 0 || $message === '') {
+            return ['ok' => false, 'error' => 'Valid user ID and message are required.'];
+        }
+        $conn = Database::ensureConnection();
+
+        // Never hijack an active live human persona conversation
+        $hRes = $conn->query("SELECT id, handler_type, persona_id FROM chat_sessions WHERE user_id = {$userId} AND admin_ended = 0 ORDER BY id DESC LIMIT 1");
+        $session = $hRes ? $hRes->fetch_assoc() : null;
+        if ($session && ($session['handler_type'] ?? '') === 'human') {
+            return ['ok' => false, 'error' => 'Client is currently chatting with a live human agent. Reply in the CRM chat instead.'];
+        }
+
+        if (!$session) {
+            $now = gmdate('Y-m-d H:i:s');
+            $insSess = $conn->prepare("INSERT INTO chat_sessions (user_id, handler_type, user_closed, admin_ended, last_message_at, created_at) VALUES (?, 'bot', 0, 0, ?, ?)");
+            if (!$insSess) {
+                return ['ok' => false, 'error' => 'Failed to create Andy AI session.'];
+            }
+            $insSess->bind_param('iss', $userId, $now, $now);
+            $insSess->execute();
+            $sessionId = (int)$conn->insert_id;
+            $insSess->close();
+        } else {
+            $sessionId = (int)$session['id'];
+        }
+
+        $metaPayload = array_merge(['proactive_crm_nudge' => true], $meta);
+        $metaJson = json_encode($metaPayload, JSON_UNESCAPED_SLASHES);
+        $now = gmdate('Y-m-d H:i:s');
+
+        $stmt = $conn->prepare("INSERT INTO chat_messages (session_id, user_id, sender, message, metadata, is_read, created_at) VALUES (?, ?, 'bot', ?, ?, 0, ?)");
+        if (!$stmt) {
+            return ['ok' => false, 'error' => 'Failed to save Andy AI nudge message.'];
+        }
+        $stmt->bind_param('iisss', $sessionId, $userId, $message, $metaJson, $now);
+        $stmt->execute();
+        $msgId = (int)$conn->insert_id;
+        $stmt->close();
+
+        $conn->query("UPDATE chat_sessions SET last_message_at = '{$now}', user_closed = 0 WHERE id = {$sessionId}");
+
+        try {
+            $wsPayload = [
+                'id'               => $msgId,
+                'session_id'       => $sessionId,
+                'user_id'          => $userId,
+                'sender'           => 'bot',
+                'message'          => $message,
+                'handler_type'     => 'bot',
+                'persona_id'       => 0,
+                'created_at'       => $now,
+                'created_at_iso'   => gmdate('c', strtotime($now . ' UTC') ?: time()),
+                'priority_takeover'=> false,
+                'metadata'         => $metaPayload,
+            ];
+            WebSocketNotificationQueue::queueChatMessage($wsPayload);
+        } catch (\Throwable $e) {
+            error_log('ChatService::sendProactiveAiNudge WS queue warning: ' . $e->getMessage());
+        }
+
+        return ['ok' => true, 'session_id' => $sessionId, 'message_id' => $msgId];
     }
 
     public static function getClientContextForCopilot(int $userId): array {

@@ -418,6 +418,10 @@ switch($request) {
         require 'routes/admin/telegram.php';
         break;
 
+    case $host.'api/admin/support-mail':
+        require 'routes/admin/supportMail.php';
+        break;
+
     case $host.'api/admin/plans':
         require 'routes/admin/plans.php';
         break;
@@ -475,8 +479,16 @@ switch($request) {
         require 'routes/crm.php';
         break;
 
+    case $host.'api/crm/track':
+        require 'routes/crmTrack.php';
+        break;
+
     case $host.'api/admin/crm':
         require 'routes/admin/crm.php';
+        break;
+
+    case $host.'api/admin/crm-360':
+        require 'routes/admin/crm360.php';
         break;
 
     case $host.'api/admin/activity':

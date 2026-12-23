@@ -825,10 +825,11 @@ class TelegramService
             }
 
             $topicMap = [
-                'payments'    => ['key' => 'alerts_payments',    'title' => '💰 Payments & Withdrawals', 'icon' => '💰'],
-                'trading'     => ['key' => 'alerts_trading',     'title' => '📈 Trading Activity',       'icon' => '📈'],
-                'escalations' => ['key' => 'alerts_escalations', 'title' => '🚨 Escalations & Support',  'icon' => '🚨'],
-                'users'       => ['key' => 'alerts_users',       'title' => '👤 Users & KYC',            'icon' => '👤'],
+                'payments'     => ['key' => 'alerts_payments',     'title' => '💰 Payments & Withdrawals', 'icon' => '💰'],
+                'trading'      => ['key' => 'alerts_trading',      'title' => '📈 Trading Activity',       'icon' => '📈'],
+                'escalations'  => ['key' => 'alerts_escalations',  'title' => '🚨 Escalations & Support',  'icon' => '🚨'],
+                'support_mail' => ['key' => 'alerts_support_mail', 'title' => '📧 Support Mail',           'icon' => '📧'],
+                'users'        => ['key' => 'alerts_users',        'title' => '👤 Users & KYC',            'icon' => '👤'],
             ];
             $topic = $topicMap[$category] ?? $topicMap['users'];
             $userLabel = $userId ? self::getUserLabel($userId) : '';
@@ -851,6 +852,130 @@ class TelegramService
             ]);
         } catch (\Throwable $e) {
             error_log("TelegramService::notifyUserAction error: " . $e->getMessage());
+        }
+    }
+
+    public static function notifySupportMailReceived(array $mail, ?string $linkedUserLabel = null): void
+    {
+        try {
+            if (!self::isConfigured()) {
+                return;
+            }
+            $fromName = trim((string)($mail['from_name'] ?? ''));
+            $fromEmail = trim((string)($mail['from_email'] ?? 'Unknown'));
+            $fromDisplay = $fromName !== '' ? "{$fromName} <{$fromEmail}>" : $fromEmail;
+            $subject = trim((string)($mail['subject'] ?? '(No Subject)'));
+            $snippet = self::truncate(trim((string)($mail['snippet'] ?? '')), 500);
+            $platformName = self::getPlatformName();
+
+            $lines = [
+                "<b>📧 New Support Email — " . self::escapeHtml($platformName) . "</b>",
+                "<b>From:</b> " . self::escapeHtml($fromDisplay),
+            ];
+            if ($linkedUserLabel !== null && trim($linkedUserLabel) !== '') {
+                $lines[] = "<b>User:</b> " . self::escapeHtml(trim($linkedUserLabel));
+            }
+            if (!empty($mail['relevance_topic'])) {
+                $lines[] = "<b>Topic:</b> " . self::escapeHtml(ucwords(str_replace('_', ' ', (string)$mail['relevance_topic'])));
+            }
+            $lines[] = "<b>Subject:</b> " . self::formatPlainText($subject);
+            if ($snippet !== '') {
+                $lines[] = "";
+                $lines[] = self::formatPlainText($snippet);
+            }
+            $lines[] = "";
+            $lines[] = "<i>🔒 Read-only alert — Sign in to Admin → Mail to read &amp; reply.</i>";
+
+            // Strictly read-only: NO session_id, NO telegram_message_map, NO reply_markup!
+            self::sendToTopic('alerts_support_mail', '📧 Support Mail', implode("\n", $lines), [
+                'silent' => false,
+            ]);
+        } catch (\Throwable $e) {
+            error_log("TelegramService::notifySupportMailReceived error: " . $e->getMessage());
+        }
+    }
+
+    public static function notifyCrmVipAlert(array $profile, string $title, string $details, string $recommendedAction = ''): void
+    {
+        try {
+            if (!self::isConfigured()) {
+                return;
+            }
+            $name = trim((string)($profile['name'] ?? ($profile['email'] ?? 'VIP Client')));
+            $email = trim((string)($profile['email'] ?? ''));
+            $netDep = isset($profile['net_deposits']) ? '$' . number_format((float)$profile['net_deposits'], 2) : '$0.00';
+            $plan = !empty($profile['active_plan_slug']) ? ucfirst((string)$profile['active_plan_slug']) : 'None';
+
+            $lines = [
+                "🚨 <b>" . self::escapeHtml($title) . "</b>",
+                "",
+                "<b>Client:</b> " . self::escapeHtml($name) . ($email !== '' ? " (" . self::escapeHtml($email) . ")" : ""),
+                "<b>Net Deposits:</b> " . self::escapeHtml($netDep) . "  |  <b>Plan:</b> " . self::escapeHtml($plan),
+                "",
+                self::formatPlainText($details),
+            ];
+            if ($recommendedAction !== '') {
+                $lines[] = "";
+                $lines[] = "<b>Recommended:</b> " . self::formatPlainText($recommendedAction);
+            }
+            $lines[] = "";
+            $lines[] = "<i>Open Admin Home → Client 360° Drawer to take action immediately.</i>";
+
+            self::sendToTopic('alerts_crm_ai', '🤖 AI CRM Intelligence', implode("\n", $lines), [
+                'silent' => false,
+            ]);
+        } catch (\Throwable $e) {
+            error_log("TelegramService::notifyCrmVipAlert error: " . $e->getMessage());
+        }
+    }
+
+    public static function sendDailyCrmExecutiveBriefing(array $briefing, array $kpis = []): bool
+    {
+        try {
+            if (!self::isConfigured()) {
+                return false;
+            }
+            $headline = trim((string)($briefing['headline'] ?? 'Daily CRM Executive Briefing'));
+            $summary = trim((string)($briefing['summary'] ?? ''));
+            $planCallout = trim((string)($briefing['plan_focus_callout'] ?? ''));
+            $priorities = is_array($briefing['priorities'] ?? null) ? $briefing['priorities'] : [];
+
+            $lines = [
+                "✨ <b>" . self::escapeHtml($headline) . "</b>",
+                "",
+                self::formatPlainText($summary),
+            ];
+
+            if (!empty($kpis)) {
+                $lines[] = "";
+                $lines[] = "<b>📊 Key Metrics</b>";
+                $lines[] = "• Paid Plans: <b>" . (int)($kpis['paid_plan_users'] ?? 0) . "</b> (" . number_format((float)($kpis['plan_conversion_rate'] ?? 0), 1) . "% conv)";
+                $lines[] = "• Plan-Ready Leads: <b>" . (int)($kpis['ready_for_plan_count'] ?? 0) . "</b> ($" . number_format((float)($kpis['ready_for_plan_wallet'] ?? 0), 0) . " in wallets)";
+                $lines[] = "• Net Deposits (30d): <b>$" . number_format((float)($kpis['period_net_deposits'] ?? 0), 2) . "</b>";
+                $lines[] = "• Pending Reviews: " . (int)($kpis['pending_deposits_count'] ?? 0) . " dep · " . (int)($kpis['pending_withdrawals_count'] ?? 0) . " wd · " . (int)($kpis['pending_kyc_count'] ?? 0) . " KYC";
+                $lines[] = "• Dormant (14d+): " . (int)($kpis['dormant_traders_14d'] ?? 0) . " · Expiring Plans: " . (int)($kpis['expiring_plans_5d'] ?? 0);
+            }
+
+            if ($planCallout !== '') {
+                $lines[] = "";
+                $lines[] = "🎯 <b>Plan Focus:</b> " . self::formatPlainText($planCallout);
+            }
+
+            if (!empty($priorities)) {
+                $lines[] = "";
+                $lines[] = "<b>Top Priorities Today</b>";
+                foreach (array_slice($priorities, 0, 5) as $p) {
+                    $lines[] = "• " . self::formatPlainText((string)$p);
+                }
+            }
+
+            $res = self::sendToTopic('alerts_crm_ai', '🤖 AI CRM Intelligence', implode("\n", $lines), [
+                'silent' => false,
+            ]);
+            return !empty($res['ok']);
+        } catch (\Throwable $e) {
+            error_log("TelegramService::sendDailyCrmExecutiveBriefing error: " . $e->getMessage());
+            return false;
         }
     }
 

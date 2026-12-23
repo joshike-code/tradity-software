@@ -113,6 +113,20 @@ class WebSocketNotificationQueue
         }
     }
 
+    public static function queueSupportMailAlert(array $mail)
+    {
+        try {
+            self::addToQueue([
+                'type'      => 'crm_support_mail_alert',
+                'mail'      => $mail,
+                'timestamp' => time(),
+                'queued_at' => microtime(true),
+            ]);
+        } catch (\Throwable $e) {
+            error_log("WebSocketNotificationQueue::queueSupportMailAlert - " . $e->getMessage());
+        }
+    }
+
     public static function queueOptionsBalanceUpdate(int $userId, string $accountHash, string $accountType, float $balance)
     {
         try {

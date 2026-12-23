@@ -1283,5 +1283,647 @@ MSG;
             'escalation'      => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
         ];
     }
+
+    // ─────────────────────────────────────────────────
+    // Support Mail: Anti-Spam & Relevance Classifier
+    // ─────────────────────────────────────────────────
+    public static function classifySupportEmail(array $mail, string $platformName, string $platformDomain = ''): array
+    {
+        $platformName = trim($platformName) !== '' ? trim($platformName) : self::resolvePlatformName();
+        $fromEmail = (string)($mail['from_email'] ?? '');
+        $fromName = (string)($mail['from_name'] ?? '');
+        $subject = (string)($mail['subject'] ?? '');
+        $body = mb_substr(trim((string)($mail['body_text'] ?? '')), 0, 1800);
+        $hdrs = is_array($mail['headers'] ?? null) ? $mail['headers'] : [];
+
+        $systemPrompt = "You are a strict anti-spam and relevance filter for the customer support inbox of \"{$platformName}\""
+            . ($platformDomain !== '' ? " (domain: {$platformDomain})" : '')
+            . ", an online trading and investment platform (users deposit funds, trade options/CFDs, use investment plans, complete KYC, withdraw earnings, manage accounts).\n\n"
+            . "Decide whether an incoming email is RELEVANT/LEGITIMATE or SPAM/UNRELATED.\n"
+            . "ALLOW (is_spam: false): customer support questions, account/login/OTP/password issues, KYC/verification, deposits, withdrawals, transfers, trading/investments/plans, billing/payment confirmations from real processors, partnership/compliance inquiries specifically about {$platformName}, or replies from real people.\n"
+            . "MARK SPAM (is_spam: true): cold sales pitches, SEO/backlink/guest-post/web-design/app-dev/lead-gen offers, unrelated newsletters/marketing blasts, casino/lottery/giveaway/crypto-airdrop/phishing scams, automated promo mails unrelated to {$platformName} or trading/investing, or anything clearly unrelated to the platform.\n\n"
+            . "Respond strictly in JSON:\n"
+            . "{\n"
+            . "  \"is_spam\": true | false,\n"
+            . "  \"spam_score\": 0-100,\n"
+            . "  \"relevance_topic\": \"account|deposit|withdrawal|kyc|trading|investment|payment|general_support|cold_sales|seo_marketing|newsletter|phishing|unrelated\",\n"
+            . "  \"reason\": \"short reason under 100 chars\"\n"
+            . "}";
+
+        $userPrompt = "From: {$fromName} <{$fromEmail}>\n"
+            . "Subject: {$subject}\n"
+            . "List-Unsubscribe: " . ($hdrs['list_unsubscribe'] ?? '') . "\n"
+            . "Precedence: " . ($hdrs['precedence'] ?? '') . "\n"
+            . "X-Spam-Flag: " . ($hdrs['x_spam_flag'] ?? '') . "\n"
+            . "Body:\n{$body}";
+
+        $res = self::chat($systemPrompt, $userPrompt, [], [
+            'json_mode'   => true,
+            'temperature' => 0.1,
+            'max_tokens'  => 260,
+            'timeout'     => 12,
+            'skip_hooks'  => true,
+        ]);
+
+        if (!empty($res['success']) && !empty($res['content'])) {
+            $parsed = json_decode((string)$res['content'], true);
+            if (is_array($parsed) && array_key_exists('is_spam', $parsed)) {
+                return [
+                    'success'         => true,
+                    'is_spam'         => (bool)$parsed['is_spam'],
+                    'spam_score'      => max(0, min(100, (int)($parsed['spam_score'] ?? ($parsed['is_spam'] ? 85 : 10)))),
+                    'relevance_topic' => mb_substr(trim((string)($parsed['relevance_topic'] ?? 'unrelated')), 0, 80),
+                    'reason'          => mb_substr(trim((string)($parsed['reason'] ?? 'AI relevance classification')), 0, 220),
+                ];
+            }
+        }
+
+        return [
+            'success'         => false,
+            'is_spam'         => false,
+            'spam_score'      => 0,
+            'relevance_topic' => '',
+            'reason'          => $res['error'] ?? 'AI classifier unavailable',
+        ];
+    }
+
+    // ─────────────────────────────────────────────────
+    // Support Mail: AI Reply Suggestions
+    // ─────────────────────────────────────────────────
+    public static function generateSupportMailReply(array $threadMessages, ?array $userContext, string $platformName, string $supportEmail = ''): array
+    {
+        $platformName = trim($platformName) !== '' ? trim($platformName) : self::resolvePlatformName();
+        $transcript = [];
+        foreach (array_slice($threadMessages, -10) as $m) {
+            $dir = ($m['direction'] ?? 'inbound') === 'outbound' ? 'SUPPORT TEAM' : 'CUSTOMER';
+            $from = trim((string)($m['from_name'] ?? '')) ?: (string)($m['from_email'] ?? '');
+            $subj = (string)($m['subject'] ?? '');
+            $body = mb_substr(trim((string)($m['body_text'] ?? '')), 0, 1200);
+            $transcript[] = "[{$dir}] From: {$from} | Subject: {$subj}\n{$body}";
+        }
+        $transcriptStr = implode("\n\n---\n\n", $transcript);
+
+        $ctxText = 'Sender is not yet linked to a registered account (ask for registered email if account lookup is needed).';
+        if (is_array($userContext) && !empty($userContext['email'])) {
+            $ctxText = json_encode([
+                'name'                => $userContext['name'] ?? '',
+                'email'               => $userContext['email'] ?? '',
+                'wallet_balance'      => $userContext['wallet_balance'] ?? 0,
+                'options_balance'     => $userContext['options_balance'] ?? 0,
+                'cfd_balance'         => $userContext['cfd_balance'] ?? 0,
+                'active_plan'         => $userContext['active_plan_detail']['plan_slug'] ?? 'None',
+                'basic_kyc_completed' => !empty($userContext['basic_kyc_completed']),
+                'poi_status'          => $userContext['poi_status'] ?? 'unverified',
+                'poa_status'          => $userContext['poa_status'] ?? 'unverified',
+                'pending_withdrawals' => $userContext['pending_withdrawals'] ?? 0,
+            ], JSON_UNESCAPED_SLASHES);
+        }
+
+        $systemPrompt = "You are a senior customer support email specialist for \"{$platformName}\""
+            . ($supportEmail !== '' ? " ({$supportEmail})" : '')
+            . ", an online trading and investment platform.\n"
+            . "Analyze the customer email thread and draft 3 helpful, professional, concise email replies ready for the admin to review and send.\n"
+            . "Use only verified account facts provided; never fabricate approvals, balances, or transaction IDs.\n\n"
+            . "Respond strictly in JSON:\n"
+            . "{\n"
+            . "  \"summary\": \"1-2 sentence summary of what the sender needs\",\n"
+            . "  \"sentiment\": \"positive|neutral|frustrated|urgent\",\n"
+            . "  \"intent\": \"deposit|withdrawal|kyc|account|trading|plan|technical|general\",\n"
+            . "  \"suggested_replies\": [\n"
+            . "    { \"title\": \"Short label (e.g. Acknowledge & Review)\", \"body\": \"Complete email body with greeting and sign-off as {$platformName} Support Team\" },\n"
+            . "    { \"title\": \"...\", \"body\": \"...\" },\n"
+            . "    { \"title\": \"...\", \"body\": \"...\" }\n"
+            . "  ]\n"
+            . "}";
+
+        $userPrompt = "ACCOUNT CONTEXT:\n{$ctxText}\n\nEMAIL THREAD:\n{$transcriptStr}";
+
+        $res = self::chat($systemPrompt, $userPrompt, [], [
+            'json_mode'   => true,
+            'temperature' => 0.45,
+            'max_tokens'  => 950,
+            'timeout'     => 25,
+            'skip_hooks'  => true,
+        ]);
+
+        if (!empty($res['success']) && !empty($res['content'])) {
+            $parsed = json_decode((string)$res['content'], true);
+            if (is_array($parsed) && !empty($parsed['suggested_replies']) && is_array($parsed['suggested_replies'])) {
+                $replies = [];
+                foreach (array_slice($parsed['suggested_replies'], 0, 3) as $r) {
+                    if (!empty($r['body'])) {
+                        $replies[] = [
+                            'title' => mb_substr(trim((string)($r['title'] ?? 'Suggested Reply')), 0, 60),
+                            'body'  => trim((string)$r['body']),
+                        ];
+                    }
+                }
+                if (!empty($replies)) {
+                    return [
+                        'fallback'          => false,
+                        'summary'           => trim((string)($parsed['summary'] ?? '')),
+                        'sentiment'         => strtolower(trim((string)($parsed['sentiment'] ?? 'neutral'))),
+                        'intent'            => strtolower(trim((string)($parsed['intent'] ?? 'general'))),
+                        'suggested_replies' => $replies,
+                    ];
+                }
+            }
+        }
+
+        // Graceful fallback templates when DeepSeek is unavailable
+        $lastInbound = null;
+        foreach (array_reverse($threadMessages) as $m) {
+            if (($m['direction'] ?? 'inbound') === 'inbound') {
+                $lastInbound = $m;
+                break;
+            }
+        }
+        $greetName = trim((string)($userContext['name'] ?? ($lastInbound['from_name'] ?? ''))) ?: 'Valued Client';
+        $sig = "Best regards,\n{$platformName} Support Team";
+
+        return [
+            'fallback'          => true,
+            'summary'           => 'AI suggestions are temporarily unavailable; here are ready-to-send templates.',
+            'sentiment'         => 'neutral',
+            'intent'            => 'general',
+            'suggested_replies' => [
+                [
+                    'title' => 'Acknowledge & Investigate',
+                    'body'  => "Hello {$greetName},\n\nThank you for contacting {$platformName} Support. We have received your message and our team is reviewing your request now. We will follow up with an update as soon as possible.\n\n{$sig}",
+                ],
+                [
+                    'title' => 'Request Account Email',
+                    'body'  => "Hello {$greetName},\n\nThank you for reaching out to {$platformName} Support. To assist you quickly and protect your account privacy, please confirm the email address registered to your {$platformName} account along with any relevant screenshot or transaction reference.\n\n{$sig}",
+                ],
+                [
+                    'title' => 'Issue Resolved Follow-up',
+                    'body'  => "Hello {$greetName},\n\nWe are glad to assist you with your {$platformName} account. Please let us know if you need any further help with deposits, withdrawals, verification, or trading.\n\n{$sig}",
+                ],
+            ],
+        ];
+    }
+
+    // ─────────────────────────────────────────────────
+    // Support Mail: AI Draft Rewrite / Improve
+    // ─────────────────────────────────────────────────
+    public static function rewriteSupportMail(array $params): array
+    {
+        $draftBody = trim((string)($params['body'] ?? ''));
+        if ($draftBody === '') {
+            return [
+                'success' => false,
+                'error'   => 'Please enter a draft message to improve.',
+            ];
+        }
+
+        $draftSubject = trim((string)($params['subject'] ?? ''));
+        $mode = strtolower(trim((string)($params['mode'] ?? 'compose'))) === 'reply' ? 'reply' : 'compose';
+        $tone = strtolower(trim((string)($params['tone'] ?? 'professional')));
+        if (!in_array($tone, ['professional', 'friendly', 'concise', 'empathetic'], true)) {
+            $tone = 'professional';
+        }
+
+        $platformName = trim((string)($params['platform_name'] ?? ''));
+        if ($platformName === '') {
+            $platformName = self::resolvePlatformName();
+        }
+        $supportEmail = trim((string)($params['support_email'] ?? ''));
+        $recipientName = trim((string)($params['recipient_name'] ?? ''));
+        $recipientEmail = trim((string)($params['recipient_email'] ?? ''));
+        $userCtx = is_array($params['user_context'] ?? null) ? $params['user_context'] : null;
+        $threadCtx = is_array($params['thread_context'] ?? null) ? $params['thread_context'] : [];
+
+        if ($recipientName === '' && $userCtx && !empty($userCtx['name'])) {
+            $recipientName = trim((string)$userCtx['name']);
+        }
+        if ($recipientEmail === '' && $userCtx && !empty($userCtx['email'])) {
+            $recipientEmail = trim((string)$userCtx['email']);
+        }
+
+        $toneDescriptions = [
+            'professional' => 'clear, polished, authoritative yet courteous business support tone',
+            'friendly'     => 'warm, approachable, conversational yet professional support tone',
+            'concise'      => 'short, direct, easy-to-scan wording with zero fluff while staying polite',
+            'empathetic'   => 'calm, reassuring, understanding tone that acknowledges the client\'s feelings first',
+        ];
+        $toneDesc = $toneDescriptions[$tone];
+
+        $contextLines = [];
+        if ($recipientName !== '' || $recipientEmail !== '') {
+            $contextLines[] = 'Recipient: ' . trim($recipientName . ($recipientEmail !== '' ? " <{$recipientEmail}>" : ''));
+        }
+        if ($mode === 'reply' && !empty($threadCtx)) {
+            $recent = [];
+            foreach (array_slice($threadCtx, -4) as $m) {
+                $dir = ($m['direction'] ?? 'inbound') === 'outbound' ? 'SUPPORT TEAM' : 'CUSTOMER';
+                $from = trim((string)($m['from_name'] ?? '')) ?: (string)($m['from_email'] ?? '');
+                $mBody = mb_substr(trim((string)($m['body_text'] ?? '')), 0, 600);
+                $recent[] = "[{$dir}] {$from}: {$mBody}";
+            }
+            $contextLines[] = "RECENT THREAD CONTEXT:\n" . implode("\n---\n", $recent);
+        }
+        $contextBlock = !empty($contextLines) ? implode("\n\n", $contextLines) : 'No extra context provided.';
+
+        $systemPrompt = "You are an expert customer support email editor for \"{$platformName}\""
+            . ($supportEmail !== '' ? " ({$supportEmail})" : '')
+            . ", an online trading and investment platform.\n"
+            . "Rewrite and improve the admin's {$mode} email draft in a {$toneDesc}.\n\n"
+            . "STRICT RULES:\n"
+            . "1. Preserve every fact, number, date, link, account detail, and instruction from the admin's draft.\n"
+            . "2. NEVER invent balances, approvals, refunds, transaction IDs, promises, or policies that are not in the draft.\n"
+            . "3. Fix grammar, spelling, clarity, flow, and structure. Use an appropriate greeting (use the recipient's name if known) and sign off as \"{$platformName} Support Team\" if the draft does not already have a sign-off.\n"
+            . "4. Return plain email text with clean line breaks (no HTML tags, no markdown asterisks).\n"
+            . "5. For \"subject\": keep the existing subject if it is already clear (or refine it slightly if it is empty or rough, and keep \"Re:\" prefix for replies).\n\n"
+            . "Respond strictly in valid JSON:\n"
+            . "{\n"
+            . "  \"subject\": \"refined or preserved subject line\",\n"
+            . "  \"body\": \"improved email body\"\n"
+            . "}";
+
+        $userPrompt = "CONTEXT:\n{$contextBlock}\n\n"
+            . "CURRENT SUBJECT: " . ($draftSubject !== '' ? $draftSubject : '(empty)') . "\n\n"
+            . "ADMIN DRAFT TO IMPROVE:\n{$draftBody}";
+
+        $res = self::chat($systemPrompt, $userPrompt, [], [
+            'json_mode'   => true,
+            'temperature' => 0.4,
+            'max_tokens'  => 850,
+            'timeout'     => 22,
+            'skip_hooks'  => true,
+        ]);
+
+        if (!empty($res['success']) && !empty($res['content'])) {
+            $content = trim((string)$res['content']);
+            $content = (string)preg_replace('/^```(?:json)?\s*/i', '', $content);
+            $content = (string)preg_replace('/\s*```$/', '', $content);
+            $parsed = json_decode($content, true);
+            if (is_array($parsed) && !empty($parsed['body'])) {
+                return [
+                    'success' => true,
+                    'subject' => trim((string)($parsed['subject'] ?? $draftSubject)),
+                    'body'    => trim((string)$parsed['body']),
+                    'tone'    => $tone,
+                ];
+            }
+        }
+
+        return [
+            'success' => false,
+            'error'   => $res['error'] ?? 'DeepSeek AI is currently unavailable. Please check your DeepSeek API key in Platform APIs.',
+        ];
+    }
+
+    // ─────────────────────────────────────────────────
+    // CRM 360°: DeepSeek Client Dossier Synthesis
+    // ─────────────────────────────────────────────────
+    public static function analyzeClient360Profile(array $snapshot, string $platformName, array $plans = [], array $featureFlags = []): array
+    {
+        $platformName = trim($platformName) !== '' ? trim($platformName) : self::resolvePlatformName();
+        $plansSummary = [];
+        foreach ($plans as $p) {
+            if (empty($p['is_active'])) {
+                continue;
+            }
+            $plansSummary[] = ($p['name'] ?? $p['slug'] ?? '') . ' (slug:' . ($p['slug'] ?? '') . ', min:$' . number_format((float)($p['min_amount'] ?? 0), 0) . ', ' . (int)($p['duration_days'] ?? 30) . 'd'
+                . (!empty($p['ai_auto_trading']) ? ', Options Automation' : '') . ')';
+        }
+        $optionsEnabled = !empty($featureFlags['options_enabled']);
+        $cfdsEnabled = !empty($featureFlags['cfds_enabled']);
+
+        $planListStr = !empty($plansSummary) ? implode(' | ', $plansSummary) : 'Basic, Premium, VIP plans';
+        $caps = [];
+        if ($optionsEnabled) $caps[] = 'Options Trading & Options Automation Bot';
+        if ($cfdsEnabled) $caps[] = 'CFDs Trading';
+        $capsStr = !empty($caps) ? implode(', ', $caps) : 'Unified Wallet & Managed Plans';
+
+        $systemPrompt = "You are the Chief Client Intelligence Analyst for \"{$platformName}\" ({$capsStr}).\n"
+            . "The #1 revenue priority for the admin is helping eligible users activate, fund, renew, or upgrade to a paid Plan: {$planListStr}.\n\n"
+            . "Analyze this client's COMPLETE 360° profile (wallet, deposits, withdrawals, trades, page visits, friction signals, live chats, support emails, admin notes) and produce an actionable dossier.\n\n"
+            . "STRICT RULES:\n"
+            . "1. Base every claim STRICTLY on the JSON snapshot provided. NEVER fabricate balances, trades, approvals, or complaints.\n"
+            . "2. Connect dots across channels (e.g., email + visited pages + wallet balance vs. plan min_amount + Options usage).\n"
+            . "3. Highlight the smartest, ethical angle to help the admin convert/upgrade this client to a Plan (or retain them if already on one).\n"
+            . "4. Do NOT mention CFDs if CFDs is disabled, and do NOT mention Options if Options is disabled.\n\n"
+            . "Respond strictly in valid JSON:\n"
+            . "{\n"
+            . "  \"ai_summary\": \"Crisp 2-3 sentence executive summary of who this client is, what they want right now, and any blocker.\",\n"
+            . "  \"ai_plan_pitch_angle\": \"1-2 sentence tailored angle to convert, fund, renew, or upgrade them to their best-fit Plan using real facts.\",\n"
+            . "  \"ai_behavioral_insights\": [\"Insight 1 connecting channels\", \"Insight 2\", \"Insight 3\"],\n"
+            . "  \"ai_next_best_action\": \"Single concrete next step for the admin under 180 chars\",\n"
+            . "  \"ai_recommended_channel\": \"support_mail|andy_chat|in_app|none\",\n"
+            . "  \"ai_tags\": [\"short-tag-1\", \"short-tag-2\", \"short-tag-3\"],\n"
+            . "  \"engagement_score\": 0,\n"
+            . "  \"conversion_likelihood\": 0,\n"
+            . "  \"churn_risk_score\": 0,\n"
+            . "  \"sentiment\": \"positive|neutral|hesitant|frustrated|urgent\",\n"
+            . "  \"suggested_stage\": \"new_lead|hot_prospect|kyc_pending|ftd_ready|active_trader|vip|at_risk|dormant|churned|compliance_hold\"\n"
+            . "}";
+
+        $userPrompt = "CLIENT 360 SNAPSHOT:\n" . json_encode($snapshot, JSON_UNESCAPED_SLASHES);
+
+        $res = self::chat($systemPrompt, $userPrompt, [], [
+            'json_mode'   => true,
+            'temperature' => 0.3,
+            'max_tokens'  => 760,
+            'timeout'     => 22,
+            'skip_hooks'  => true,
+        ]);
+
+        if (!empty($res['success']) && !empty($res['content'])) {
+            $raw = trim((string)$res['content']);
+            $raw = (string)preg_replace('/^```(?:json)?\s*/i', '', $raw);
+            $raw = (string)preg_replace('/\s*```$/', '', $raw);
+            $parsed = json_decode($raw, true);
+            if (is_array($parsed) && !empty($parsed['ai_summary'])) {
+                $channel = strtolower(trim((string)($parsed['ai_recommended_channel'] ?? 'support_mail')));
+                if (!in_array($channel, ['support_mail', 'andy_chat', 'in_app', 'none'], true)) {
+                    $channel = 'support_mail';
+                }
+                $sentiment = strtolower(trim((string)($parsed['sentiment'] ?? 'neutral')));
+                if (!in_array($sentiment, ['positive', 'neutral', 'hesitant', 'frustrated', 'urgent'], true)) {
+                    $sentiment = 'neutral';
+                }
+                $stage = strtolower(trim((string)($parsed['suggested_stage'] ?? '')));
+                $validStages = ['new_lead', 'hot_prospect', 'kyc_pending', 'ftd_ready', 'active_trader', 'vip', 'at_risk', 'dormant', 'churned', 'compliance_hold'];
+                if (!in_array($stage, $validStages, true)) {
+                    $stage = '';
+                }
+                return [
+                    'success'                => true,
+                    'ai_summary'             => trim((string)$parsed['ai_summary']),
+                    'ai_plan_pitch_angle'    => trim((string)($parsed['ai_plan_pitch_angle'] ?? '')),
+                    'ai_behavioral_insights' => is_array($parsed['ai_behavioral_insights'] ?? null) ? array_slice(array_values(array_filter(array_map('strval', $parsed['ai_behavioral_insights']))), 0, 5) : [],
+                    'ai_next_best_action'    => mb_substr(trim((string)($parsed['ai_next_best_action'] ?? '')), 0, 250),
+                    'ai_recommended_channel' => $channel,
+                    'ai_tags'                => is_array($parsed['ai_tags'] ?? null) ? array_slice(array_values(array_filter(array_map('strval', $parsed['ai_tags']))), 0, 5) : [],
+                    'engagement_score'       => max(0, min(100, (int)($parsed['engagement_score'] ?? 50))),
+                    'conversion_likelihood'  => max(0, min(100, (int)($parsed['conversion_likelihood'] ?? 50))),
+                    'churn_risk_score'       => max(0, min(100, (int)($parsed['churn_risk_score'] ?? 20))),
+                    'sentiment'              => $sentiment,
+                    'suggested_stage'        => $stage,
+                ];
+            }
+        }
+
+        return [
+            'success' => false,
+            'error'   => $res['error'] ?? 'DeepSeek 360 analysis unavailable.',
+        ];
+    }
+
+    // ─────────────────────────────────────────────────
+    // CRM 360°: Admin Home Executive Briefing (Plan-First)
+    // ─────────────────────────────────────────────────
+    public static function generateAdminExecutiveBriefing(array $kpis, array $topPlanProspects, array $urgentItems, string $platformName): array
+    {
+        $platformName = trim($platformName) !== '' ? trim($platformName) : self::resolvePlatformName();
+
+        $systemPrompt = "You are the AI Chief of Staff for the owner/admin of \"{$platformName}\".\n"
+            . "Write a crisp, high-impact executive briefing for the Admin Command Center.\n"
+            . "Lead with **Plan conversion & retention** opportunities (idle wallets ready for a paid plan, near-threshold top-ups, expiring plans, Options traders without plans), balanced with urgent pending money/KYC approvals and open customer chats/emails.\n"
+            . "Use ONLY numbers from the provided JSON. Be concise, punchy, and decision-oriented.\n\n"
+            . "Respond strictly in valid JSON:\n"
+            . "{\n"
+            . "  \"headline\": \"Short 8-14 word headline summarizing today's #1 focus\",\n"
+            . "  \"summary\": \"2-3 sharp executive sentences citing exact counts and dollar totals\",\n"
+            . "  \"priorities\": [\"Actionable bullet 1\", \"Actionable bullet 2\", \"Actionable bullet 3\"],\n"
+            . "  \"plan_focus_callout\": \"1 focused sentence naming the biggest immediate Plan conversion opportunity\"\n"
+            . "}";
+
+        $userPrompt = json_encode([
+            'kpis'               => $kpis,
+            'top_plan_prospects' => array_slice($topPlanProspects, 0, 5),
+            'urgent_items'       => array_slice($urgentItems, 0, 6),
+        ], JSON_UNESCAPED_SLASHES);
+
+        $res = self::chat($systemPrompt, $userPrompt, [], [
+            'json_mode'   => true,
+            'temperature' => 0.35,
+            'max_tokens'  => 520,
+            'timeout'     => 18,
+            'skip_hooks'  => true,
+        ]);
+
+        if (!empty($res['success']) && !empty($res['content'])) {
+            $raw = trim((string)$res['content']);
+            $raw = (string)preg_replace('/^```(?:json)?\s*/i', '', $raw);
+            $raw = (string)preg_replace('/\s*```$/', '', $raw);
+            $parsed = json_decode($raw, true);
+            if (is_array($parsed) && !empty($parsed['summary'])) {
+                return [
+                    'success'            => true,
+                    'headline'           => mb_substr(trim((string)($parsed['headline'] ?? 'Daily Command Briefing')), 0, 230),
+                    'summary'            => trim((string)$parsed['summary']),
+                    'priorities'         => is_array($parsed['priorities'] ?? null) ? array_slice(array_values(array_filter(array_map('strval', $parsed['priorities']))), 0, 5) : [],
+                    'plan_focus_callout' => trim((string)($parsed['plan_focus_callout'] ?? '')),
+                ];
+            }
+        }
+
+        return ['success' => false, 'error' => $res['error'] ?? 'Briefing unavailable'];
+    }
+
+    // ─────────────────────────────────────────────────
+    // CRM 360°: Personalized Outreach / Plan Pitch Draft
+    // ─────────────────────────────────────────────────
+    public static function draftAutomationOutreach(array $rule, array $snapshot, string $platformName): array
+    {
+        $platformName = trim($platformName) !== '' ? trim($platformName) : self::resolvePlatformName();
+        $channel = (string)($rule['channel'] ?? 'support_mail');
+        $guidance = (string)($rule['ai_prompt_guidance'] ?? '');
+
+        $systemPrompt = "You write personalized, trustworthy client outreach messages for \"{$platformName}\" Support.\n"
+            . "Channel: {$channel}.\n"
+            . "Trigger Rule: " . ($rule['name'] ?? '') . " — " . ($rule['description'] ?? '') . "\n"
+            . "Guidance: {$guidance}\n\n"
+            . "RULES:\n"
+            . "- Use only verified facts from the client snapshot (name, balance, recommended plan, funding gap, visited pages, Options activity).\n"
+            . "- Never guarantee profits, never invent balances or bonuses, never sound pushy or spammy.\n"
+            . "- For 'andy_chat' or 'in_app', keep the message warm and concise (2-4 short sentences, no email subject needed).\n"
+            . "- For 'support_mail', write a polished short email signed off as \"{$platformName} Support Team\".\n\n"
+            . "Respond strictly in valid JSON:\n"
+            . "{\n"
+            . "  \"subject\": \"Concise email subject line\",\n"
+            . "  \"message\": \"Personalized message body\",\n"
+            . "  \"recommendation\": \"Short 1-sentence reason for the admin why now is a great moment to send\"\n"
+            . "}";
+
+        $res = self::chat($systemPrompt, json_encode($snapshot, JSON_UNESCAPED_SLASHES), [], [
+            'json_mode'   => true,
+            'temperature' => 0.45,
+            'max_tokens'  => 550,
+            'timeout'     => 18,
+            'skip_hooks'  => true,
+        ]);
+
+        if (!empty($res['success']) && !empty($res['content'])) {
+            $raw = trim((string)$res['content']);
+            $raw = (string)preg_replace('/^```(?:json)?\s*/i', '', $raw);
+            $raw = (string)preg_replace('/\s*```$/', '', $raw);
+            $parsed = json_decode($raw, true);
+            if (is_array($parsed) && !empty($parsed['message'])) {
+                return [
+                    'success'        => true,
+                    'subject'        => mb_substr(trim((string)($parsed['subject'] ?? '')), 0, 220),
+                    'message'        => trim((string)$parsed['message']),
+                    'recommendation' => mb_substr(trim((string)($parsed['recommendation'] ?? '')), 0, 240),
+                ];
+            }
+        }
+
+        return ['success' => false, 'error' => $res['error'] ?? 'Draft generation failed'];
+    }
+
+    // ─────────────────────────────────────────────────
+    // CRM 360°: Safe Natural-Language Query Parser
+    // ─────────────────────────────────────────────────
+    public static function parseCrmNaturalQuery(string $query, array $plans = [], string $platformName = ''): array
+    {
+        $platformName = trim($platformName) !== '' ? trim($platformName) : self::resolvePlatformName();
+        $planSlugs = array_values(array_filter(array_map(fn($p) => strtolower((string)($p['slug'] ?? '')), $plans)));
+
+        $systemPrompt = "You translate an admin's plain-English CRM question for \"{$platformName}\" into safe structured query filters.\n"
+            . "Allowed stages: new_lead, hot_prospect, kyc_pending, ftd_ready, active_trader, vip, at_risk, dormant, churned, compliance_hold.\n"
+            . "Allowed plan_status: none, active, expiring_soon, expired.\n"
+            . "Allowed visited_category: deposit, withdraw, kyc, plans, options, cfds, automation, transfer, portfolio.\n"
+            . "Available plan slugs: " . implode(', ', $planSlugs) . ".\n"
+            . "Allowed sort: plan_readiness, net_deposits, churn_risk, last_seen, wallet_balance.\n\n"
+            . "Respond strictly in valid JSON:\n"
+            . "{\n"
+            . "  \"intent\": \"filter_clients|explain_kpis\",\n"
+            . "  \"answer_intro\": \"Helpful 1-sentence intro explaining what you looked up\",\n"
+            . "  \"filters\": {\n"
+            . "    \"stage\": \"\" ,\n"
+            . "    \"plan_status\": \"\",\n"
+            . "    \"visited_category\": \"\",\n"
+            . "    \"min_net_deposits\": 0,\n"
+            . "    \"min_wallet_balance\": 0,\n"
+            . "    \"min_plan_readiness\": 0,\n"
+            . "    \"dormant_days\": 0,\n"
+            . "    \"has_pending_money\": false,\n"
+            . "    \"has_friction\": false,\n"
+            . "    \"search_term\": \"\",\n"
+            . "    \"sort\": \"plan_readiness\",\n"
+            . "    \"limit\": 15\n"
+            . "  }\n"
+            . "}";
+
+        $res = self::chat($systemPrompt, "ADMIN QUESTION: {$query}", [], [
+            'json_mode'   => true,
+            'temperature' => 0.1,
+            'max_tokens'  => 360,
+            'timeout'     => 14,
+            'skip_hooks'  => true,
+        ]);
+
+        if (!empty($res['success']) && !empty($res['content'])) {
+            $raw = trim((string)$res['content']);
+            $raw = (string)preg_replace('/^```(?:json)?\s*/i', '', $raw);
+            $raw = (string)preg_replace('/\s*```$/', '', $raw);
+            $parsed = json_decode($raw, true);
+            if (is_array($parsed) && is_array($parsed['filters'] ?? null)) {
+                return [
+                    'success'      => true,
+                    'intent'       => ($parsed['intent'] ?? 'filter_clients') === 'explain_kpis' ? 'explain_kpis' : 'filter_clients',
+                    'answer_intro' => trim((string)($parsed['answer_intro'] ?? 'Here are the matching clients from your CRM.')),
+                    'filters'      => $parsed['filters'],
+                ];
+            }
+        }
+
+        return ['success' => false, 'error' => $res['error'] ?? 'Query parser unavailable'];
+    }
+
+    // ─────────────────────────────────────────────────
+    // Admin Copilot: Native Function/Tool-Calling Chat
+    // ─────────────────────────────────────────────────
+    public static function chatWithTools(array $messages, array $tools = [], array $options = []): array
+    {
+        try {
+            $keys        = require __DIR__ . '/../config/keys.php';
+            $config      = $keys['deepseek'] ?? [];
+            $apiKey      = trim((string)($config['api_key'] ?? ''));
+            $model       = trim((string)($config['model'] ?? 'deepseek-chat')) ?: 'deepseek-chat';
+            $maxTokens   = isset($options['max_tokens']) ? (int)$options['max_tokens'] : 2500;
+            $temperature = isset($options['temperature']) ? (float)$options['temperature'] : 0.15;
+            $timeout     = isset($options['timeout']) ? (int)$options['timeout'] : 45;
+
+            if ($apiKey === '') {
+                return [
+                    'success' => false,
+                    'error'   => 'DeepSeek API key is not configured. Please set DEEPSEEK_API_KEY in Settings → Platform APIs.',
+                ];
+            }
+
+            $payloadArr = [
+                'model'       => $model,
+                'messages'    => array_values($messages),
+                'max_tokens'  => $maxTokens,
+                'temperature' => $temperature,
+                'stream'      => false,
+            ];
+
+            if (!empty($tools)) {
+                $payloadArr['tools'] = array_values($tools);
+                $payloadArr['tool_choice'] = $options['tool_choice'] ?? 'auto';
+            }
+
+            $payload = json_encode($payloadArr, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            if ($payload === false) {
+                return ['success' => false, 'error' => 'Failed to encode AI request payload.'];
+            }
+
+            $ch = curl_init(self::$baseUrl);
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_POST           => true,
+                CURLOPT_POSTFIELDS     => $payload,
+                CURLOPT_CONNECTTIMEOUT => 10,
+                CURLOPT_TIMEOUT        => $timeout,
+                CURLOPT_HTTPHEADER     => [
+                    'Content-Type: application/json',
+                    'Authorization: Bearer ' . $apiKey,
+                ],
+            ]);
+
+            $raw      = curl_exec($ch);
+            $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $curlErr  = curl_error($ch);
+            curl_close($ch);
+
+            if ($curlErr) {
+                error_log("DeepSeekService::chatWithTools - cURL error: $curlErr");
+                return ['success' => false, 'error' => 'DeepSeek connection error: ' . $curlErr];
+            }
+
+            if ($httpCode !== 200) {
+                error_log("DeepSeekService::chatWithTools - HTTP $httpCode: $raw");
+                $errDecoded = json_decode((string)$raw, true);
+                $errDetail = is_array($errDecoded) ? ($errDecoded['error']['message'] ?? '') : '';
+                return [
+                    'success' => false,
+                    'error'   => "DeepSeek returned HTTP {$httpCode}" . ($errDetail ? ": {$errDetail}" : ''),
+                ];
+            }
+
+            $data = json_decode((string)$raw, true);
+            $msg = $data['choices'][0]['message'] ?? null;
+            if (!is_array($msg)) {
+                error_log("DeepSeekService::chatWithTools - Unexpected response: $raw");
+                return ['success' => false, 'error' => 'Unexpected AI response format.'];
+            }
+
+            return [
+                'success'       => true,
+                'content'       => isset($msg['content']) ? (string)$msg['content'] : '',
+                'tool_calls'    => is_array($msg['tool_calls'] ?? null) ? $msg['tool_calls'] : [],
+                'finish_reason' => (string)($data['choices'][0]['finish_reason'] ?? ''),
+                'usage'         => is_array($data['usage'] ?? null) ? $data['usage'] : [],
+            ];
+        } catch (\Throwable $e) {
+            error_log("DeepSeekService::chatWithTools - Exception: " . $e->getMessage());
+            return ['success' => false, 'error' => $e->getMessage()];
+        }
+    }
 }
 ?>
