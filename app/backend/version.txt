@@ -1,2 +1,2 @@
-version=2.1.14
-updated_at=2026-12-24T12:41:49Z
+version=2.1.15
+updated_at=2026-12-24T22:34:53Z

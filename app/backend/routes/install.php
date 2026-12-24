@@ -20,6 +20,14 @@ if(!$type) {
 
 switch ($_SERVER['REQUEST_METHOD']) {
 
+    case 'GET':
+        if($type === 'progress') {
+            InstallController::getProgress();
+        } else {
+            Response::error('Method not allowed', 405);
+        }
+        break;
+
     case 'POST':
         if($type === 'setup') {
             InstallController::createProfile();

@@ -15,6 +15,9 @@ require_once __DIR__ . '/../middleware/Validator.php';
 class InstallController {
 
     public static function createProfile() {
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
         $rawInput = json_decode(file_get_contents("php://input"), true);
         $input = SanitizationService::sanitize($rawInput);
         
@@ -35,6 +38,7 @@ class InstallController {
             'theme_color' => 'required|string',
             'main_logo' => 'required|string',
             'main_icon' => 'required|string',
+            'install_id' => 'null|string',
         ];
         $input_errors = Validator::validate($input, $rules);
         if(!empty($input_errors)) {
@@ -42,6 +46,15 @@ class InstallController {
         }
 
         InstallService::uploadLogo($input);
+    }
+
+    public static function getProgress() {
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+        $installId = isset($_GET['install_id']) ? (string)$_GET['install_id'] : '';
+        $progress = InstallService::getProgress($installId);
+        Response::success($progress);
     }
     
     public static function updatePasskey() {

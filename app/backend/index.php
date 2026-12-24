@@ -36,12 +36,12 @@ set_exception_handler(function($exception) {
 
 $request = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 $method = $_SERVER['REQUEST_METHOD'];
-if($request === '/app/backend/api/install') {
-    require 'routes/install.php';
-    exit;
-}
 if($method === 'OPTIONS') {
     http_response_code(200);
+    exit;
+}
+if(preg_match('#/api/install/?$#', (string)$request)) {
+    require 'routes/install.php';
     exit;
 }
 
