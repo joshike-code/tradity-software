@@ -817,10 +817,87 @@ class TelegramService
         }
     }
 
+    private static function getUserRoleAndExclusion(int $userId): array
+    {
+        if ($userId <= 0) {
+            return ['role' => 'guest', 'excluded' => false];
+        }
+        try {
+            $conn = Database::ensureConnection();
+            $stmt = $conn->prepare("SELECT role, COALESCE(excluded_from_system, 0) AS excluded_from_system FROM users WHERE id = ? LIMIT 1");
+            if (!$stmt) {
+                return ['role' => 'user', 'excluded' => false];
+            }
+            $stmt->bind_param("i", $userId);
+            $stmt->execute();
+            $row = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+            if (!$row) {
+                return ['role' => 'user', 'excluded' => false];
+            }
+            return [
+                'role'     => strtolower(trim((string)($row['role'] ?? 'user'))),
+                'excluded' => !empty($row['excluded_from_system']),
+            ];
+        } catch (\Throwable $e) {
+            return ['role' => 'user', 'excluded' => false];
+        }
+    }
+
+    public static function shouldSuppressUserTelegramAlert(?int $userId): bool
+    {
+        if (!$userId || $userId <= 0) {
+            return false;
+        }
+        $info = self::getUserRoleAndExclusion((int)$userId);
+        return in_array($info['role'], ['superadmin', 'admin'], true) || !empty($info['excluded']);
+    }
+
+    public static function shouldSuppressChatTelegramMessage(array $payload, int $userMsgCount = -1): bool
+    {
+        $sender = (string)($payload['sender'] ?? '');
+        $meta = is_array($payload['metadata'] ?? null) ? $payload['metadata'] : [];
+
+        // Never echo admin/system actions initiated from Telegram back to Telegram
+        if (($sender === 'admin' || $sender === 'system') && ($meta['source'] ?? '') === 'telegram') {
+            return true;
+        }
+
+        // Suppress welcome / greeting / summary / proactive CRM nudges before a real user conversation
+        $suppressedMetaKeys = [
+            'is_welcome', 'is_greeting', 'post_auth_greeting',
+            'proactive_crm_nudge', 'manual_crm_nudge', 'is_summary', 'is_auto_welcome',
+        ];
+        foreach ($suppressedMetaKeys as $k) {
+            if (!empty($meta[$k])) {
+                return true;
+            }
+        }
+
+        $userId = isset($payload['user_id']) ? (int)$payload['user_id'] : 0;
+        if ($userId > 0 && self::shouldSuppressUserTelegramAlert($userId)) {
+            return true;
+        }
+
+        // Bulletproof active-conversation gate: never send Andy AI / unsolicited system messages
+        // if the user has sent 0 messages in this session.
+        $event = (string)($meta['event'] ?? '');
+        if ($sender === 'bot' || ($sender === 'system' && !in_array($event, ['agent_joined', 'handback_to_bot'], true))) {
+            if ($userMsgCount >= 0 && $userMsgCount === 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static function notifyUserAction(string $category, string $title, string $details, ?int $userId = null, array $meta = []): void
     {
         try {
             if (!self::isConfigured()) {
+                return;
+            }
+            if ($userId && self::shouldSuppressUserTelegramAlert((int)$userId)) {
                 return;
             }
 
@@ -988,6 +1065,13 @@ class TelegramService
             if (strtolower(trim($type)) === 'admin_message') {
                 return;
             }
+            if ($userId > 0 && self::shouldSuppressUserTelegramAlert($userId)) {
+                return;
+            }
+            // Skip automated registration welcome copy so Telegram stays noise-free
+            if (preg_match('/^welcome to /i', trim($title))) {
+                return;
+            }
             $haystack = strtolower($title . ' ' . $message);
             if (preg_match('/deposit|withdraw|payment|transfer|plan|referral/', $haystack)) {
                 $category = 'payments';
@@ -1113,14 +1197,9 @@ class TelegramService
                 return;
             }
 
+            // Prevent echo loops, welcome/greeting noise, admin/excluded users, and 0-user-message bot messages
             $sender = (string)($payload['sender'] ?? '');
             $meta = is_array($payload['metadata'] ?? null) ? $payload['metadata'] : [];
-
-            // Prevent echo loops when admin actions originate from Telegram
-            if (($sender === 'admin' || $sender === 'system') && ($meta['source'] ?? '') === 'telegram') {
-                return;
-            }
-
             $sessionId = (int)($payload['session_id'] ?? 0);
             if ($sessionId <= 0) {
                 return;
@@ -1132,6 +1211,29 @@ class TelegramService
             }
 
             $userId = !empty($session['user_id']) ? (int)$session['user_id'] : null;
+            $checkPayload = $payload;
+            if (!isset($checkPayload['user_id']) && $userId) {
+                $checkPayload['user_id'] = $userId;
+            }
+
+            $conn = Database::ensureConnection();
+            $userMsgCount = -1;
+            $event = (string)($meta['event'] ?? '');
+            if ($sender === 'bot' || ($sender === 'system' && !in_array($event, ['agent_joined', 'handback_to_bot'], true))) {
+                $cntStmt = $conn->prepare("SELECT COUNT(*) AS c FROM chat_messages WHERE session_id = ? AND sender = 'user'");
+                if ($cntStmt) {
+                    $cntStmt->bind_param("i", $sessionId);
+                    $cntStmt->execute();
+                    $cntRow = $cntStmt->get_result()->fetch_assoc();
+                    $cntStmt->close();
+                    $userMsgCount = (int)($cntRow['c'] ?? 0);
+                }
+            }
+
+            if (self::shouldSuppressChatTelegramMessage($checkPayload, $userMsgCount)) {
+                return;
+            }
+
             $isGuest = !$userId;
             $clientName = $isGuest
                 ? trim((string)($session['guest_name'] ?? '')) ?: 'Guest'
@@ -1144,7 +1246,6 @@ class TelegramService
             $shortName = mb_substr($isGuest ? ($session['guest_name'] ?? 'Guest') : (explode(' (', $clientName)[0] ?? 'Client'), 0, 32);
             $topicTitle = "💬 {$shortName} (#{$sessionId})";
 
-            $conn = Database::ensureConnection();
             $hasOpenEscalation = false;
             $eStmt = $conn->prepare("SELECT id FROM chat_escalations WHERE session_id = ? AND status IN ('open', 'claimed') LIMIT 1");
             if ($eStmt) {

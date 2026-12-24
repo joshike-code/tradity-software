@@ -796,9 +796,30 @@ class UserService
         }
     }
 
+    private static bool $excludedColEnsured = false;
+
+    public static function ensureExcludedColumn(): void
+    {
+        if (self::$excludedColEnsured) {
+            return;
+        }
+        try {
+            $conn = Database::ensureConnection();
+            $chk = $conn->query("SHOW COLUMNS FROM users LIKE 'excluded_from_system'");
+            if ($chk && $chk->num_rows === 0) {
+                $conn->query("ALTER TABLE users ADD COLUMN excluded_from_system TINYINT(1) NOT NULL DEFAULT 0");
+                @$conn->query("ALTER TABLE users ADD INDEX idx_users_role_excluded (role, excluded_from_system)");
+            }
+            self::$excludedColEnsured = true;
+        } catch (\Throwable $e) {
+            error_log('UserService::ensureExcludedColumn warning: ' . $e->getMessage());
+        }
+    }
+
     public static function getUserById($id)
     {
         KycService::ensureV2Schema();
+        self::ensureExcludedColumn();
         $conn = Database::getConnection();
         
         // Consider accounts offline if no heartbeat in last 2 minutes
@@ -818,12 +839,14 @@ class UserService
                 u.ref_code, 
                 u.permissions, 
                 u.status, 
+                COALESCE(u.excluded_from_system, 0) AS excluded_from_system,
                 u.current_account,
                 u.current_options_account,
                 COALESCE(u.wallet_balance, 0.00) AS wallet_balance,
                 COALESCE(u.first_deposit, 'no') AS first_deposit,
                 u.date_registered,
                 CASE 
+                    WHEN COALESCE(u.excluded_from_system, 0) = 1 THEN 'offline'
                     WHEN EXISTS (
                         SELECT 1 
                         FROM accounts a 
@@ -861,6 +884,10 @@ class UserService
 
         $result['wallet_balance'] = isset($result['wallet_balance']) ? (float)$result['wallet_balance'] : 0.0;
         $result['first_deposit'] = (($result['first_deposit'] ?? 'no') === 'yes') ? 'yes' : 'no';
+        $result['excluded_from_system'] = !empty($result['excluded_from_system']) ? 1 : 0;
+        if ($result['excluded_from_system'] === 1) {
+            $result['online_status'] = 'offline';
+        }
         $result['kyc'] = KycService::getUserKycSummary($uid);
         $result['active_plan'] = PlanService::getActiveUserPlan($uid);
         $result['expired_plan'] = PlanService::getExpiredPlanWithBalance($uid);
@@ -872,6 +899,7 @@ class UserService
     // Admin methods
     public static function getAllUsers($role = 'user') {
         KycService::ensureV2Schema();
+        self::ensureExcludedColumn();
         $conn = Database::getConnection();
         
         // Consider accounts offline if no heartbeat in last 2 minutes
@@ -884,6 +912,7 @@ class UserService
                 u.lname, 
                 u.email, 
                 u.status, 
+                COALESCE(u.excluded_from_system, 0) AS excluded_from_system,
                 u.reg_country, 
                 u.permissions, 
                 u.basic_kyc_completed,
@@ -892,6 +921,7 @@ class UserService
                 u.financial_assessment_completed,
                 u.date_registered,
                 CASE 
+                    WHEN COALESCE(u.excluded_from_system, 0) = 1 THEN 'offline'
                     WHEN EXISTS (
                         SELECT 1 
                         FROM accounts a 
@@ -908,7 +938,7 @@ class UserService
                 ) as last_heartbeat
             FROM users u
             WHERE u.role = ?
-            ORDER BY last_heartbeat DESC
+            ORDER BY COALESCE(u.excluded_from_system, 0) ASC, last_heartbeat DESC
         ");
         $stmt->bind_param("ss", $two_minutes_ago, $role);
         $stmt->execute();
@@ -916,11 +946,17 @@ class UserService
         $users = [];
         
         while ($row = $result->fetch_assoc()) {
+            $row['excluded_from_system'] = !empty($row['excluded_from_system']) ? 1 : 0;
+            if ($row['excluded_from_system'] === 1) {
+                $row['online_status'] = 'offline';
+            }
             $users[] = $row;
         }
 
-        // Total users count
-        $stmtTotal = $conn->query("SELECT COUNT(*) AS total_users FROM users WHERE role = '$role'");
+        // Total users count (excluding test users excluded from system)
+        $roleEsc = $conn->real_escape_string((string)$role);
+        $excludedCond = ($role === 'user') ? " AND COALESCE(excluded_from_system, 0) = 0" : "";
+        $stmtTotal = $conn->query("SELECT COUNT(*) AS total_users FROM users WHERE role = '{$roleEsc}'{$excludedCond}");
         $total_users_count = intval($stmtTotal->fetch_assoc()['total_users']);
 
         Response::success([
@@ -954,10 +990,11 @@ class UserService
 
     public static function getAdminUserStats()
     {
+        self::ensureExcludedColumn();
         $conn = Database::getConnection();
 
-        // Total users
-        $stmtTotal = $conn->query("SELECT COUNT(*) AS total_users FROM users WHERE role = 'user'");
+        // Total users (excluding test users excluded from system)
+        $stmtTotal = $conn->query("SELECT COUNT(*) AS total_users FROM users WHERE role = 'user' AND COALESCE(excluded_from_system, 0) = 0");
         $totalUsers = intval($stmtTotal->fetch_assoc()['total_users']);
 
         $onlineUsersCount = OnlineActivityService::getOnlineUsersCount();
@@ -966,6 +1003,70 @@ class UserService
             'total_users'     => $totalUsers,
             'online_users'    => $onlineUsersCount
         ]);
+    }
+
+    public static function updateExcludeFromSystem(int $user_id, array $input): bool
+    {
+        self::ensureExcludedColumn();
+        $conn = Database::getConnection();
+
+        $excludedBool = filter_var($input['excluded'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $excludedInt = $excludedBool ? 1 : 0;
+
+        $chk = $conn->prepare("SELECT id, role FROM users WHERE id = ? LIMIT 1");
+        if (!$chk) {
+            Response::error('Failed to verify user', 500);
+        }
+        $chk->bind_param("i", $user_id);
+        $chk->execute();
+        $uRow = $chk->get_result()->fetch_assoc();
+        $chk->close();
+        if (!$uRow) {
+            Response::error('User not found', 404);
+        }
+        if (strtolower((string)($uRow['role'] ?? 'user')) !== 'user') {
+            Response::error('Only standard user accounts can be excluded from system analytics.', 422);
+        }
+
+        $stmt = $conn->prepare("UPDATE users SET excluded_from_system = ? WHERE id = ? AND role = 'user'");
+        if (!$stmt) {
+            Response::error('Failed to update exclusion flag', 500);
+        }
+        $stmt->bind_param("ii", $excludedInt, $user_id);
+        if (!$stmt->execute()) {
+            $stmt->close();
+            Response::error('Failed to update exclusion flag', 500);
+        }
+        $stmt->close();
+
+        if ($excludedInt === 1) {
+            // Immediately drop online status & clear open/snoozed CRM feed items for this test user
+            $off = $conn->prepare("UPDATE accounts SET online_status = 'offline' WHERE user_id = ?");
+            if ($off) {
+                $off->bind_param("i", $user_id);
+                $off->execute();
+                $off->close();
+            }
+            try {
+                $dis = $conn->prepare("UPDATE crm_action_items SET status = 'dismissed', resolved_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE user_id = ? AND status IN ('open', 'snoozed')");
+                if ($dis) {
+                    $dis->bind_param("i", $user_id);
+                    $dis->execute();
+                    $dis->close();
+                }
+            } catch (\Throwable $e) {
+                // Table may not exist yet on minimal installs
+            }
+        } else {
+            try {
+                require_once __DIR__ . '/CrmProfileService.php';
+                CrmProfileService::markDirty($user_id);
+            } catch (\Throwable $e) {
+                // Non-fatal
+            }
+        }
+
+        return true;
     }
 
     public static function updateUserStatus($user_id, $input)

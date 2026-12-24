@@ -42,16 +42,28 @@ class OnlineActivityService
         }
 
         $targetHash = '';
-        $uSt = $conn->prepare("SELECT current_account, current_options_account FROM users WHERE id = ? LIMIT 1");
+        $isExcluded = false;
+        $uSt = $conn->prepare("SELECT current_account, current_options_account, COALESCE(excluded_from_system, 0) AS excluded_from_system FROM users WHERE id = ? LIMIT 1");
         if ($uSt) {
             $uSt->bind_param('i', $userId);
             $uSt->execute();
             $uRow = $uSt->get_result()->fetch_assoc();
             $uSt->close();
+            $isExcluded = !empty($uRow['excluded_from_system']);
             $targetHash = trim((string)($uRow['current_account'] ?? ''));
             if ($targetHash === '') {
                 $targetHash = trim((string)($uRow['current_options_account'] ?? ''));
             }
+        }
+        if ($isExcluded) {
+            // Keep excluded test users permanently offline
+            $off = $conn->prepare("UPDATE accounts SET online_status = 'offline' WHERE user_id = ? AND online_status != 'offline'");
+            if ($off) {
+                $off->bind_param('i', $userId);
+                $off->execute();
+                $off->close();
+            }
+            return;
         }
         if ($targetHash === '') {
             $aSt = $conn->prepare("SELECT id_hash FROM accounts WHERE user_id = ? ORDER BY id ASC LIMIT 1");
@@ -388,6 +400,7 @@ class OnlineActivityService
                 FROM accounts a
                 INNER JOIN users u ON u.id = a.user_id
                 WHERE u.role = 'user'
+                  AND COALESCE(u.excluded_from_system, 0) = 0
                   AND a.online_status IN ('online', 'away')
                   AND a.last_heartbeat IS NOT NULL
                   AND a.last_heartbeat > ?

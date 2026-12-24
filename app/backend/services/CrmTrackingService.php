@@ -203,25 +203,67 @@ class CrmTrackingService
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
         ");
 
+        self::ensureFunnelColumns($conn);
         self::seedDefaultRulesIfEmpty($conn);
         self::$tablesEnsured = true;
     }
 
+    private static function ensureFunnelColumns($conn): void
+    {
+        try {
+            $uChk = $conn->query("SHOW COLUMNS FROM users LIKE 'excluded_from_system'");
+            if ($uChk && $uChk->num_rows === 0) {
+                @$conn->query("ALTER TABLE users ADD COLUMN excluded_from_system TINYINT(1) NOT NULL DEFAULT 0");
+            }
+            $cols = [
+                'demo_trades_count'         => "INT UNSIGNED NOT NULL DEFAULT 0",
+                'demo_wins_count'           => "INT UNSIGNED NOT NULL DEFAULT 0",
+                'demo_net_pnl'              => "DECIMAL(14,2) NOT NULL DEFAULT 0.00",
+                'last_demo_trade_at'        => "DATETIME NULL DEFAULT NULL",
+                'deposit_readiness_score'   => "TINYINT UNSIGNED NOT NULL DEFAULT 0",
+                'expansion_readiness_score' => "TINYINT UNSIGNED NOT NULL DEFAULT 0",
+                'active_plan_funded'        => "DECIMAL(14,2) NOT NULL DEFAULT 0.00",
+                'active_plan_profit'        => "DECIMAL(14,2) NOT NULL DEFAULT 0.00",
+                'active_plan_days_left'     => "INT NULL DEFAULT NULL",
+                'conversion_track'          => "VARCHAR(32) NOT NULL DEFAULT 'ftd_demo_nudge'",
+            ];
+            $existing = [];
+            $cRes = $conn->query("SHOW COLUMNS FROM crm_client_profiles");
+            if ($cRes) {
+                while ($cr = $cRes->fetch_assoc()) {
+                    $existing[$cr['Field']] = true;
+                }
+            }
+            foreach ($cols as $name => $def) {
+                if (!isset($existing[$name])) {
+                    @$conn->query("ALTER TABLE crm_client_profiles ADD COLUMN `{$name}` {$def}");
+                }
+            }
+            @$conn->query("INSERT IGNORE INTO platform (`key`, `value`) VALUES ('crm_acquisition_strategy', 'demo_first')");
+        } catch (\Throwable $e) {
+            // Non-fatal
+        }
+    }
+
     private static function seedDefaultRulesIfEmpty($conn): void
     {
-        $cntRes = $conn->query("SELECT COUNT(*) AS c FROM crm_automation_rules");
-        $cntRow = $cntRes ? $cntRes->fetch_assoc() : null;
-        if ((int)($cntRow['c'] ?? 0) > 0) {
-            return;
-        }
         $defaults = [
+            // Tier 1: Unfunded FTD Deposit Conversion (Priority #1)
+            ['new_user_try_demo', 'New Unfunded User: Try Risk-Free Demo', 'Unfunded signup (no deposit, 0 demo trades) invited warmly to explore the free Demo account first (adapts to enabled Options / CFDs modules).', 'suggest_only', 48, 1000.00, '{"strategy":"demo_first","min_hours_since_reg":6,"max_hours_since_reg":168,"require_zero_demo":true}', 'Be warm and zero-pressure. Invite them to try the free $10,000 Demo first (mention Options Demo or CFDs Demo ONLY if enabled). Do not push for a deposit yet.'],
+            ['demo_trader_bridge_to_plan', 'Demo Trader (Non-Pro / Mixed Results) → Paid Plan Bridge', 'Unfunded user practicing on Demo with mixed or negative results — gently introduces paid Plan benefits so they do not have to guess trades manually.', 'suggest_only', 72, 1000.00, '{"strategy":"demo_first","min_demo_trades":2,"max_win_rate":55}', 'Empathize that manual trading takes time to master. Softly bridge them to starting with an entry deposit + Basic Plan (highlight Options AI Automation for structured daily cycles and/or CFDs tighter spreads & leverage — ONLY if enabled). Never guarantee profits.'],
+            ['demo_winner_ready_to_deposit', 'Winning Demo Trader Ready to Deposit', 'Unfunded user with profitable Demo momentum (3+ trades, positive PnL) — congratulates them and invites transitioning to a real deposit & entry Plan.', 'suggest_only', 72, 1000.00, '{"strategy":"demo_first","min_demo_trades":3,"require_positive_pnl":true}', 'Congratulate them warmly on their exact simulated Demo profit and trade count. Suggest starting modestly with a real deposit + entry Plan to turn momentum into withdrawable returns. Never guarantee future profits.'],
+            ['direct_unfunded_to_plan', 'Direct Unfunded Signup → Deposit & Entry Plan', 'Used when admin selects Direct-to-Plan strategy: guides new unfunded signups directly to their first deposit and entry paid Plan.', 'suggest_only', 72, 1000.00, '{"strategy":"direct_plan","min_hours_since_reg":12}', 'Friendly, non-pushy onboarding showing the easiest deposit rail and the benefits of activating an entry paid Plan (referencing ONLY enabled Options/CFDs features). Never guarantee profits.'],
+            ['kyc_done_no_deposit', 'KYC Verified / Basic Done — Still Unfunded', 'User completed Basic KYC or POI verification but has not deposited yet — congratulates them and offers friction-free help with their first deposit.', 'suggest_only', 72, 1000.00, '{"require_unfunded":true}', 'Congratulate them on completing verification. Offer gentle, helpful guidance to fund their account or bridge from Demo to a starter Plan without sounding pushy.'],
+            ['deposit_abandonment', 'Deposit Hesitation / Abandonment', 'Unfunded user visited deposit pages 2+ times in 7 days with no pending deposit — gentle, helpful offer to pick the easiest funding method.', 'suggest_only', 48, 1000.00, '{"min_deposit_visits_7d":2}', 'Do NOT sound pushy or salesy. Simply ask if they ran into any question about crypto networks, bank transfer, or payment options, and offer to walk them through their first deposit smoothly.'],
+            // Tier 2: Existing Plan Owner Expansion (Priority #2)
+            ['active_plan_midcycle_topup', 'Active Plan Holder: Mid-Cycle Top-Up Opportunity', 'Active Basic/Premium plan holder earning cycle profits — highlights that top-ups are allowed anytime and immediately scale daily targets.', 'suggest_only', 96, 1000.00, '{"min_days_active":4,"min_days_left":5}', 'Celebrate their realized cycle profit so far (funded amount vs current balance). Explain calmly that topping up anytime scales daily targets immediately without resetting their cycle.'],
+            ['plan_expiring_or_expired', 'Plan Expiring Soon or Expired', 'Plan expiring within 5 days or recently expired — celebrate cycle profit and pitch rolling over + upgrading to the next higher plan tier.', 'suggest_only', 72, 1000.00, '{"expiring_within_days":5}', 'Cite their exact cycle performance (funded_amount -> balance and realized profit) and offer a smooth rollover + upgrade to the next higher plan tier (Basic -> Premium -> VIP), stating the exact funding gap and unlocked features.'],
+            // Tier 3: Wallet-Funded Without Plan & Retention (Priority #3)
             ['idle_funds_plan_ready', 'Idle Funds Ready for Paid Plan', 'User wallet balance already covers a paid Plan minimum with no active plan.', 'suggest_only', 72, 1000.00, '{"require_no_active_plan":true}', 'Politely highlight that their existing wallet balance already qualifies for the recommended plan.'],
             ['near_plan_threshold', 'Close to Plan Funding Threshold', 'User wallet balance is within 40% of a paid Plan minimum.', 'suggest_only', 72, 1000.00, '{"max_gap_ratio":0.40}', 'Mention the exact dollar gap separating their balance from unlocking the recommended plan.'],
             ['plan_page_high_intent', 'High-Intent Plan Browser', 'Visited paid Plan pages 2+ times in 7 days without activating a plan.', 'suggest_only', 48, 1000.00, '{"min_plan_visits_7d":2}', 'Reference their interest in plans and offer to answer questions on funding, cycle, or automation.'],
             ['options_trader_no_plan', 'Options Trader Without Paid Plan', 'Actively trading Options or visiting /automate without a paid plan.', 'suggest_only', 96, 1000.00, '{"min_options_trades_or_visits":2}', 'Connect their Options activity to the benefits of pairing it with a paid Plan and Automation.'],
             ['plan_bot_idle', 'Paid Plan Bot Idle / Not Running', 'Active paid Plan holder whose Options Automation Bot is not currently running.', 'suggest_only', 96, 1000.00, '{"require_active_plan":true}', 'Help them activate their Options Automation Bot on their Plan account (PLN...).'],
-            ['plan_expiring_or_expired', 'Plan Expiring Soon or Expired', 'Active plan expiring within 5 days or recently expired.', 'suggest_only', 72, 1000.00, '{"expiring_within_days":5}', 'Remind them their plan cycle is ending or ended and offer smooth renewal or upgrade.'],
-            ['deposit_abandonment', 'Deposit Hesitation / Abandonment', 'Visited deposit pages 2+ times in 7 days with no pending or completed deposit.', 'suggest_only', 48, 1000.00, '{"min_deposit_visits_7d":2}', 'Offer friendly help with bank, card, or crypto deposit networks.'],
             ['unverified_kyc_blocker', 'Unverified KYC Blocker', 'Visited KYC/POI/POA pages without completing verification.', 'suggest_only', 72, 1000.00, '{"min_kyc_visits_7d":1}', 'Provide clear steps to finish verification smoothly.'],
             ['vip_churn_or_dormant', 'VIP Churn Watch & 14-Day Dormant Trader', 'Funded trader inactive 14+ days or VIP showing friction/withdrawal/close-account intent.', 'suggest_only', 120, 500.00, '{"dormant_days":14,"vip_net_deposits":1000}', 'Personal retention check-in offering dedicated assistance.'],
         ];

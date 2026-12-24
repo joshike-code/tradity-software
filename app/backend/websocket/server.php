@@ -34,6 +34,34 @@ class TradingWebSocketServer implements MessageComponentInterface
     protected $crmSubscribers = [];
     protected $lastDbActivityUpdates = [];
     protected $chatRateLimits = [];
+    protected $excludedUserCache = []; // userId => ['excluded' => bool, 'ts' => int]
+
+    private function isUserExcluded(int $userId): bool
+    {
+        if ($userId <= 0) {
+            return false;
+        }
+        $now = time();
+        if (isset($this->excludedUserCache[$userId]) && ($now - $this->excludedUserCache[$userId]['ts']) < 10) {
+            return (bool)$this->excludedUserCache[$userId]['excluded'];
+        }
+        $excluded = false;
+        try {
+            $conn = Database::ensureConnection();
+            $st = $conn->prepare("SELECT COALESCE(excluded_from_system, 0) AS ex FROM users WHERE id = ? LIMIT 1");
+            if ($st) {
+                $st->bind_param('i', $userId);
+                $st->execute();
+                $row = $st->get_result()->fetch_assoc();
+                $st->close();
+                $excluded = !empty($row['ex']);
+            }
+        } catch (\Throwable $e) {
+            $excluded = false;
+        }
+        $this->excludedUserCache[$userId] = ['excluded' => $excluded, 'ts' => $now];
+        return $excluded;
+    }
 
     public function __construct()
     {
@@ -295,6 +323,9 @@ class TradingWebSocketServer implements MessageComponentInterface
         $onlineUsersSnapshot = [];
         foreach ($this->authenticatedClients as $userId => $userConns) {
             if (!empty($userConns)) {
+                if ($this->isUserExcluded((int)$userId)) {
+                    continue;
+                }
                 $bestStatus = null;
                 foreach ($userConns as $uConn) {
                     if (isset($uConn->userRole) && $uConn->userRole === 'user') {
@@ -351,6 +382,7 @@ class TradingWebSocketServer implements MessageComponentInterface
         try {
             foreach ($this->authenticatedClients as $userId => $userConns) {
                 if (empty($userConns)) continue;
+                if ($this->isUserExcluded((int)$userId)) continue;
                 $bestStatus = null;
                 foreach ($userConns as $uConn) {
                     if (($uConn->userRole ?? '') === 'user') {
@@ -376,6 +408,9 @@ class TradingWebSocketServer implements MessageComponentInterface
     private function broadcastUserStatus($userId, $status): void
     {
         if (!$userId) return;
+        if ($status !== 'offline' && $this->isUserExcluded((int)$userId)) {
+            return;
+        }
         $this->updateDbUserActivityThrottled($userId, $status);
 
         $statusMsg = json_encode([
@@ -429,6 +464,9 @@ class TradingWebSocketServer implements MessageComponentInterface
     private function handleUserActivity(ConnectionInterface $conn, $data): void
     {
         if (!$conn->userId || $this->isAdminConnection($conn)) {
+            return;
+        }
+        if ($this->isUserExcluded((int)$conn->userId)) {
             return;
         }
 

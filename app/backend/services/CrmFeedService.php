@@ -37,7 +37,9 @@ class CrmFeedService
                             u.fname, u.lname, u.email
                      FROM payments p
                      INNER JOIN users u ON u.id = p.user_id
-                     WHERE p.type = 'credit' AND p.status = 'pending' AND p.method IN ('crypto','bank','upi','paymento','card','paypal')
+                     WHERE p.type = 'credit' AND p.status = 'pending'
+                       AND p.method IN ('crypto','bank','upi','paymento','card','paypal')
+                       AND COALESCE(u.excluded_from_system, 0) = 0
                      ORDER BY p.date DESC, p.id DESC LIMIT 25"
                 );
                 if ($pdRes) {
@@ -78,6 +80,7 @@ class CrmFeedService
                             u.fname, u.lname, u.email
                      FROM pending_withdrawals w
                      INNER JOIN users u ON u.id = w.user_id
+                     WHERE COALESCE(u.excluded_from_system, 0) = 0
                      ORDER BY w.date DESC, w.id DESC LIMIT 25"
                 );
                 if ($pwRes) {
@@ -116,8 +119,10 @@ class CrmFeedService
                 $kRes = $conn->query(
                     "SELECT id, fname, lname, email, poi_status, poi_submitted_at, poi_type, poa_status, poa_submitted_at, poa_method
                      FROM users
-                     WHERE (poi_submitted_at IS NOT NULL AND poi_status = 'unverified')
-                        OR (poa_submitted_at IS NOT NULL AND poa_status = 'unverified')
+                     WHERE role = 'user'
+                        AND COALESCE(excluded_from_system, 0) = 0
+                        AND ((poi_submitted_at IS NOT NULL AND poi_status = 'unverified')
+                        OR (poa_submitted_at IS NOT NULL AND poa_status = 'unverified'))
                      ORDER BY COALESCE(poi_submitted_at, poa_submitted_at) DESC LIMIT 20"
                 );
                 if ($kRes) {
@@ -161,6 +166,7 @@ class CrmFeedService
                      FROM chat_escalations e
                      LEFT JOIN users u ON u.id = e.user_id
                      WHERE e.status IN ('open','claimed')
+                       AND (e.user_id IS NULL OR COALESCE(u.excluded_from_system, 0) = 0)
                      ORDER BY e.created_at DESC LIMIT 15"
                 );
                 if ($eRes) {
@@ -205,6 +211,7 @@ class CrmFeedService
                      LEFT JOIN users u ON u.id = cs.user_id
                      LEFT JOIN chat_personas cp ON cp.id = cs.persona_id
                      WHERE cs.handler_type = 'human' AND cs.admin_ended = 0
+                       AND (cs.user_id IS NULL OR COALESCE(u.excluded_from_system, 0) = 0)
                      HAVING unread_cnt > 0
                      ORDER BY cs.last_message_at DESC LIMIT 15"
                 );
@@ -280,7 +287,7 @@ class CrmFeedService
             } catch (\Throwable $e) {}
         }
 
-        // 7. Persisted AI Action Items (Plan Opportunities, Risk Alerts, Callbacks)
+        // 7. Persisted AI Action Items (FTD Leads, Plan Expansion, Wallet→Plan, Risk Alerts, Callbacks)
         $statusFilter = $tab === 'snoozed' ? "status = 'snoozed'" : "status = 'open'";
         try {
             $aiRes = $conn->query(
@@ -288,15 +295,29 @@ class CrmFeedService
                  FROM crm_action_items a
                  LEFT JOIN users u ON u.id = a.user_id
                  WHERE a.{$statusFilter}
+                   AND (a.user_id IS NULL OR COALESCE(u.excluded_from_system, 0) = 0)
                  ORDER BY a.priority_score DESC, a.created_at DESC
-                 LIMIT 60"
+                 LIMIT 80"
             );
             if ($aiRes) {
+                $ftdRules = ['new_user_try_demo', 'demo_trader_bridge_to_plan', 'demo_winner_ready_to_deposit', 'direct_unfunded_to_plan', 'kyc_done_no_deposit', 'deposit_abandonment'];
+                $expRules = ['plan_expiring_or_expired', 'active_plan_midcycle_topup'];
                 while ($r = $aiRes->fetch_assoc()) {
                     $uid = !empty($r['user_id']) ? (int)$r['user_id'] : null;
                     if ($uid) $userIds[$uid] = true;
                     $st = (string)$r['source_type'];
-                    $tabGroup = $st === 'plan_opportunity' ? 'plans' : 'ai_tasks';
+                    $metaArr = !empty($r['meta_json']) ? (json_decode((string)$r['meta_json'], true) ?: []) : [];
+                    $fg = (string)($metaArr['funnel_group'] ?? '');
+                    $rk = (string)($metaArr['rule_key'] ?? '');
+                    if ($fg === 'ftd' || in_array($rk, $ftdRules, true)) {
+                        $tabGroup = 'ftd';
+                    } elseif ($fg === 'expansion' || in_array($rk, $expRules, true)) {
+                        $tabGroup = 'expansion';
+                    } elseif ($fg === 'wallet_to_plan' || $st === 'plan_opportunity') {
+                        $tabGroup = 'plans';
+                    } else {
+                        $tabGroup = 'ai_tasks';
+                    }
                     $items[] = [
                         'id'                => (int)$r['id'],
                         'is_persisted'      => true,
@@ -317,7 +338,7 @@ class CrmFeedService
                         'snoozed_until'     => $r['snoozed_until'],
                         'due_at'            => $r['due_at'],
                         'tab_group'         => $tabGroup,
-                        'meta'              => !empty($r['meta_json']) ? (json_decode((string)$r['meta_json'], true) ?: []) : [],
+                        'meta'              => $metaArr,
                         'created_at'        => (string)$r['created_at'],
                         'created_at_iso'    => gmdate('c', strtotime((string)$r['created_at'] . ' UTC') ?: time()),
                     ];
@@ -331,7 +352,9 @@ class CrmFeedService
             $idList = implode(',', array_map('intval', array_keys($userIds)));
             $prRes = $conn->query(
                 "SELECT user_id, lifecycle_stage, wallet_balance, net_deposits, active_plan_slug, plan_status,
-                        recommended_plan_slug, plan_funding_gap, plan_readiness_score, last_page_slug, churn_risk_score
+                        recommended_plan_slug, plan_funding_gap, plan_readiness_score, last_page_slug, churn_risk_score,
+                        demo_trades_count, demo_wins_count, demo_net_pnl, deposit_readiness_score, expansion_readiness_score,
+                        active_plan_funded, active_plan_profit, active_plan_days_left, conversion_track
                  FROM crm_client_profiles WHERE user_id IN ({$idList})"
             );
             if ($prRes) {
@@ -349,6 +372,8 @@ class CrmFeedService
         // Tab counts (before filtering)
         $counts = [
             'all'       => 0,
+            'ftd'       => 0,
+            'expansion' => 0,
             'plans'     => 0,
             'money_kyc' => 0,
             'comms'     => 0,
@@ -365,14 +390,14 @@ class CrmFeedService
                     $counts[$g]++;
                 }
             }
-            $snRes = $conn->query("SELECT COUNT(*) AS c FROM crm_action_items WHERE status = 'snoozed'");
+            $snRes = $conn->query("SELECT COUNT(*) AS c FROM crm_action_items a LEFT JOIN users u ON u.id = a.user_id WHERE a.status = 'snoozed' AND (a.user_id IS NULL OR COALESCE(u.excluded_from_system, 0) = 0)");
             if ($snRes && ($sr = $snRes->fetch_assoc())) {
                 $counts['snoozed'] = (int)$sr['c'];
             }
         }
 
         // Filter by active tab
-        if (in_array($tab, ['plans', 'money_kyc', 'comms', 'ai_tasks'], true)) {
+        if (in_array($tab, ['ftd', 'expansion', 'plans', 'money_kyc', 'comms', 'ai_tasks'], true)) {
             $items = array_values(array_filter($items, fn($it) => ($it['tab_group'] ?? '') === $tab));
         }
 
@@ -397,6 +422,7 @@ class CrmFeedService
                  FROM users u
                  LEFT JOIN crm_client_profiles p ON p.user_id = u.id
                  WHERE u.role = 'user'
+                   AND COALESCE(u.excluded_from_system, 0) = 0
                    AND (
                        EXISTS (SELECT 1 FROM accounts a2 WHERE a2.user_id = u.id AND a2.online_status IN ('online','away') AND a2.last_heartbeat IS NOT NULL AND a2.last_heartbeat > '{$onlineCutoff}')
                        OR p.last_seen_at >= '{$cut}'

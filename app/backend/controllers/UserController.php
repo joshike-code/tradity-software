@@ -180,6 +180,29 @@ class UserController {
         }
     }
 
+    public static function updateExcludeFromSystem($user_id) {
+        $rawInput = json_decode(file_get_contents("php://input"), true) ?? [];
+        $input = SanitizationService::sanitize($rawInput);
+
+        $rules = [
+            'excluded' => 'required|boolean',
+        ];
+        $input_errors = Validator::validate($input, $rules);
+        if (!empty($input_errors)) {
+            Response::error(['validation_errors' => $input_errors], 422);
+        }
+
+        $uid = (int)$user_id;
+        $response = UserService::updateExcludeFromSystem($uid, $input);
+        if ($response) {
+            Response::success([
+                'user' => UserService::getUserById($uid),
+                'trade_accounts' => TradeAccountService::getUserAccounts($uid),
+                'account' => ProfileService::getUserProfile($uid),
+            ]);
+        }
+    }
+
     public static function updateProfile($user_id) {
         $rawInput = json_decode(file_get_contents("php://input"), true);
         $input = SanitizationService::sanitize($rawInput);

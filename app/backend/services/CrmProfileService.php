@@ -8,6 +8,26 @@ require_once __DIR__ . '/OnlineActivityService.php';
 
 class CrmProfileService
 {
+    public static function getAcquisitionStrategy(): string
+    {
+        try {
+            $val = strtolower(trim((string)PlatformService::getSetting('crm_acquisition_strategy', 'demo_first')));
+            return $val === 'direct_plan' ? 'direct_plan' : 'demo_first';
+        } catch (\Throwable $e) {
+            return 'demo_first';
+        }
+    }
+
+    public static function setAcquisitionStrategy(string $strategy): string
+    {
+        $norm = strtolower(trim($strategy));
+        if (!in_array($norm, ['demo_first', 'direct_plan'], true)) {
+            throw new Exception("Strategy must be 'demo_first' or 'direct_plan'.");
+        }
+        PlatformService::upsertSettings(['crm_acquisition_strategy' => $norm]);
+        return $norm;
+    }
+
     public static function getPaidPlansCatalog(): array
     {
         try {
@@ -126,45 +146,79 @@ class CrmProfileService
         $activePlanSlug = null;
         $planStatus = 'none';
         $planExpiresAt = null;
+        $activePlanFunded = 0.0;
+        $activePlanProfit = 0.0;
+        $activePlanDaysLeft = null;
         try {
-            $upRes = $conn->query("SELECT plan_slug, status, expires_at FROM user_plans WHERE user_id = {$userId} ORDER BY id DESC LIMIT 1");
+            $upRes = $conn->query("SELECT plan_slug, status, funded_amount, balance, profit, expires_at FROM user_plans WHERE user_id = {$userId} ORDER BY id DESC LIMIT 1");
             if ($upRes && ($upr = $upRes->fetch_assoc())) {
                 $st = strtolower((string)($upr['status'] ?? ''));
                 $slug = strtolower((string)($upr['plan_slug'] ?? ''));
                 $exp = $upr['expires_at'] ?? null;
+                $funded = round((float)($upr['funded_amount'] ?? 0), 2);
+                $bal = round((float)($upr['balance'] ?? 0), 2);
+                $prof = isset($upr['profit']) ? round((float)$upr['profit'], 2) : max(0.0, round($bal - $funded, 2));
+                if ($prof == 0.0 && $bal > $funded) {
+                    $prof = round($bal - $funded, 2);
+                }
                 if ($slug !== '' && $slug !== 'free') {
                     if ($st === 'active') {
                         $activePlanSlug = $slug;
                         $planExpiresAt = $exp;
+                        $activePlanFunded = $funded;
+                        $activePlanProfit = $prof;
                         $expTs = $exp ? strtotime((string)$exp . ' UTC') : false;
-                        if ($expTs !== false && ($expTs - time()) <= (5 * 86400)) {
-                            $planStatus = 'expiring_soon';
+                        if ($expTs !== false) {
+                            $daysLeft = (int)ceil(($expTs - time()) / 86400);
+                            $activePlanDaysLeft = max(0, $daysLeft);
+                            $planStatus = ($expTs - time()) <= (5 * 86400) ? 'expiring_soon' : 'active';
                         } else {
                             $planStatus = 'active';
                         }
                     } elseif ($st === 'expired' || $st === 'closed') {
                         $activePlanSlug = $slug;
                         $planExpiresAt = $exp;
+                        $activePlanFunded = $funded;
+                        $activePlanProfit = $prof;
+                        $activePlanDaysLeft = 0;
                         $planStatus = 'expired';
                     }
                 }
             }
         } catch (\Throwable $e) {}
 
-        // Trading & Options Automation
+        // Trading, Demo Engagement & Options Automation (strictly respecting enabled modules)
         $optionsEnabled = PlatformService::isOptionsEnabled(true);
         $cfdsEnabled = PlatformService::isCfdsEnabled(true);
         $optionsTrades = 0;
         $cfdsTrades = 0;
         $openPositions = 0;
         $autoStatus = 'none';
+        $demoTradesCount = 0;
+        $demoWinsCount = 0;
+        $demoNetPnl = 0.0;
+        $lastDemoTradeAt = null;
 
         if ($optionsEnabled) {
             try {
-                $or = $conn->query("SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open_c FROM options_contracts WHERE user_id = {$userId}");
+                $or = $conn->query(
+                    "SELECT COUNT(*) AS total,
+                            SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open_c,
+                            SUM(CASE WHEN account_type = 'demo' THEN 1 ELSE 0 END) AS d_cnt,
+                            SUM(CASE WHEN account_type = 'demo' AND status = 'won' THEN 1 ELSE 0 END) AS d_wins,
+                            COALESCE(SUM(CASE WHEN account_type = 'demo' THEN pnl ELSE 0 END), 0) AS d_pnl,
+                            MAX(CASE WHEN account_type = 'demo' THEN created_at ELSE NULL END) AS d_last
+                     FROM options_contracts WHERE user_id = {$userId}"
+                );
                 if ($or && ($row = $or->fetch_assoc())) {
                     $optionsTrades = (int)$row['total'];
                     $openPositions += (int)$row['open_c'];
+                    $demoTradesCount += (int)$row['d_cnt'];
+                    $demoWinsCount += (int)$row['d_wins'];
+                    $demoNetPnl += (float)$row['d_pnl'];
+                    if (!empty($row['d_last'])) {
+                        $lastDemoTradeAt = (string)$row['d_last'];
+                    }
                 }
             } catch (\Throwable $e) {}
             try {
@@ -177,13 +231,28 @@ class CrmProfileService
 
         if ($cfdsEnabled) {
             try {
-                $cr = $conn->query("SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open_c FROM cfds_positions WHERE user_id = {$userId}");
+                $cr = $conn->query(
+                    "SELECT COUNT(*) AS total,
+                            SUM(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open_c,
+                            SUM(CASE WHEN account_type = 'demo' THEN 1 ELSE 0 END) AS d_cnt,
+                            SUM(CASE WHEN account_type = 'demo' AND status = 'closed' AND pnl > 0 THEN 1 ELSE 0 END) AS d_wins,
+                            COALESCE(SUM(CASE WHEN account_type = 'demo' THEN pnl ELSE 0 END), 0) AS d_pnl,
+                            MAX(CASE WHEN account_type = 'demo' THEN created_at ELSE NULL END) AS d_last
+                     FROM cfds_positions WHERE user_id = {$userId}"
+                );
                 if ($cr && ($row = $cr->fetch_assoc())) {
                     $cfdsTrades = (int)$row['total'];
                     $openPositions += (int)$row['open_c'];
+                    $demoTradesCount += (int)$row['d_cnt'];
+                    $demoWinsCount += (int)$row['d_wins'];
+                    $demoNetPnl += (float)$row['d_pnl'];
+                    if (!empty($row['d_last']) && (!$lastDemoTradeAt || $row['d_last'] > $lastDemoTradeAt)) {
+                        $lastDemoTradeAt = (string)$row['d_last'];
+                    }
                 }
             } catch (\Throwable $e) {}
         }
+        $demoNetPnl = round($demoNetPnl, 2);
         $totalTrades = $optionsTrades + $cfdsTrades;
 
         // Page visit aggregates (last 7d / 30d)
@@ -325,6 +394,64 @@ class CrmProfileService
         if ($pendingDepCount > 0) $readiness += 15;
         $readiness = max(0, min(100, $readiness));
 
+        // Compute FTD Deposit Readiness Score (0-100) for unfunded users
+        $depositReadiness = 0;
+        if ($ftdCompleted === 0 && $walletBalance <= 0) {
+            if ($depVisits7d >= 2) $depositReadiness += 30;
+            elseif ($depVisits7d === 1) $depositReadiness += 15;
+            if (($user['poi_status'] ?? '') === 'verified') $depositReadiness += 25;
+            elseif (!empty($user['basic_kyc_completed'])) $depositReadiness += 15;
+            if ($demoTradesCount >= 3) $depositReadiness += 28;
+            elseif ($demoTradesCount >= 1) $depositReadiness += 16;
+            if ($planVisits7d >= 1) $depositReadiness += 15;
+            if ($totalChats >= 1) $depositReadiness += 10;
+            if ($pv30d >= 5) $depositReadiness += 8;
+            $depositReadiness = max(0, min(100, $depositReadiness));
+        }
+
+        // Compute Plan Expansion Readiness Score (0-100) for active/expired plan holders
+        $expansionReadiness = 0;
+        $hasNextTier = false;
+        if (!empty($paidPlans) && $activePlanSlug) {
+            foreach ($paidPlans as $i => $pp) {
+                if (strtolower((string)$pp['slug']) === $activePlanSlug && isset($paidPlans[$i + 1])) {
+                    $hasNextTier = true;
+                    break;
+                }
+            }
+        }
+        if ($planStatus !== 'none') {
+            if ($planStatus === 'expiring_soon') $expansionReadiness += 45;
+            elseif ($planStatus === 'expired') $expansionReadiness += 40;
+            if ($activePlanProfit > 0) $expansionReadiness += 25;
+            if ($planStatus === 'active' && $hasNextTier) $expansionReadiness += 20;
+            if ($walletBalance > 0) $expansionReadiness += 15;
+            if ($planVisits7d >= 1) $expansionReadiness += 15;
+            $expansionReadiness = max(0, min(100, $expansionReadiness));
+        }
+
+        // Determine prioritized Conversion Track
+        $strategy = self::getAcquisitionStrategy();
+        if ($planStatus === 'expiring_soon' || $planStatus === 'expired') {
+            $conversionTrack = 'plan_upgrade';
+        } elseif ($planStatus === 'active' && ($hasNextTier || $activePlanProfit > 0)) {
+            $conversionTrack = 'plan_topup';
+        } elseif ($ftdCompleted === 0 && $walletBalance <= 0) {
+            if ($strategy === 'direct_plan') {
+                $conversionTrack = 'ftd_direct_deposit';
+            } elseif ($demoTradesCount >= 3 && $demoNetPnl > 0) {
+                $conversionTrack = 'ftd_demo_winner';
+            } elseif ($demoTradesCount >= 2) {
+                $conversionTrack = 'ftd_demo_struggle';
+            } else {
+                $conversionTrack = 'ftd_demo_nudge';
+            }
+        } elseif ($walletBalance > 0 && $planStatus === 'none') {
+            $conversionTrack = 'wallet_to_plan';
+        } else {
+            $conversionTrack = 'retention';
+        }
+
         // Deterministic engagement & churn scores (refined further by DeepSeek)
         $engagement = max(0, min(100, ($pv30d * 2) + ($planVisits7d * 6) + ($totalTrades * 3) + ($totalChats * 8) + ($totalEmails * 6)));
         $daysSinceSeen = $lastSeenAt ? (int)floor((time() - strtotime($lastSeenAt . ' UTC')) / 86400) : 999;
@@ -404,12 +531,22 @@ class CrmProfileService
                 open_escalations_count = ?,
                 engagement_score = ?,
                 churn_risk_score = ?,
+                demo_trades_count = ?,
+                demo_wins_count = ?,
+                demo_net_pnl = ?,
+                last_demo_trade_at = ?,
+                deposit_readiness_score = ?,
+                expansion_readiness_score = ?,
+                active_plan_funded = ?,
+                active_plan_profit = ?,
+                active_plan_days_left = ?,
+                conversion_track = ?,
                 updated_at = ?
              WHERE user_id = ?"
         );
         if ($st) {
             $st->bind_param(
-                'sdidsdddidiidiiissssdiiiiiiissiiiiiisi',
+                'sdidsdddididiiisssssdiiiiiiissiiiiiiiidsiiddissi',
                 $stage,
                 $walletBalance,
                 $ftdCompleted,
@@ -446,6 +583,16 @@ class CrmProfileService
                 $openEsc,
                 $engagement,
                 $churnRisk,
+                $demoTradesCount,
+                $demoWinsCount,
+                $demoNetPnl,
+                $lastDemoTradeAt,
+                $depositReadiness,
+                $expansionReadiness,
+                $activePlanFunded,
+                $activePlanProfit,
+                $activePlanDaysLeft,
+                $conversionTrack,
                 $now,
                 $userId
             );
@@ -527,6 +674,19 @@ class CrmProfileService
             'ai_next_best_action'        => $row['ai_next_best_action'],
             'ai_recommended_channel'     => (string)$row['ai_recommended_channel'],
             'ai_tags'                    => is_array($tags) ? $tags : [],
+            'demo_trades_count'          => (int)($row['demo_trades_count'] ?? 0),
+            'demo_wins_count'            => (int)($row['demo_wins_count'] ?? 0),
+            'demo_win_rate'              => (int)($row['demo_trades_count'] ?? 0) > 0
+                ? round(((int)($row['demo_wins_count'] ?? 0) / (int)$row['demo_trades_count']) * 100, 1)
+                : 0.0,
+            'demo_net_pnl'               => round((float)($row['demo_net_pnl'] ?? 0), 2),
+            'last_demo_trade_at'         => $row['last_demo_trade_at'] ?? null,
+            'deposit_readiness_score'    => (int)($row['deposit_readiness_score'] ?? 0),
+            'expansion_readiness_score'  => (int)($row['expansion_readiness_score'] ?? 0),
+            'active_plan_funded'         => round((float)($row['active_plan_funded'] ?? 0), 2),
+            'active_plan_profit'         => round((float)($row['active_plan_profit'] ?? 0), 2),
+            'active_plan_days_left'      => array_key_exists('active_plan_days_left', $row) && $row['active_plan_days_left'] !== null ? (int)$row['active_plan_days_left'] : null,
+            'conversion_track'           => (string)($row['conversion_track'] ?? 'ftd_demo_nudge'),
             'profile_dirty'              => (int)$row['profile_dirty'],
             'last_ai_analyzed_at'        => $row['last_ai_analyzed_at'],
             'last_ai_outreach_at'        => $row['last_ai_outreach_at'],
@@ -540,11 +700,11 @@ class CrmProfileService
         CrmTrackingService::ensureTables($conn);
         $limit = max(1, min(250, $limit));
 
-        // Prioritize users missing a profile, dirty profiles, or recently registered/active
+        // Prioritize users missing a profile, dirty profiles, or recently registered/active (skip excluded test users)
         $sql = "SELECT u.id
                 FROM users u
                 LEFT JOIN crm_client_profiles p ON p.user_id = u.id
-                WHERE u.role = 'user'
+                WHERE u.role = 'user' AND COALESCE(u.excluded_from_system, 0) = 0
                 ORDER BY
                     CASE WHEN p.id IS NULL THEN 0 WHEN p.profile_dirty = 1 THEN 1 ELSE 2 END ASC,
                     COALESCE(p.last_seen_at, u.date_registered) DESC
@@ -815,7 +975,13 @@ class CrmProfileService
         $stageCounts = array_fill_keys($stages, 0);
         $stageLtv = array_fill_keys($stages, 0.0);
 
-        $scRes = $conn->query("SELECT lifecycle_stage, COUNT(*) AS c, COALESCE(SUM(net_deposits), 0) AS ltv FROM crm_client_profiles GROUP BY lifecycle_stage");
+        $scRes = $conn->query(
+            "SELECT p.lifecycle_stage, COUNT(*) AS c, COALESCE(SUM(p.net_deposits), 0) AS ltv
+             FROM crm_client_profiles p
+             INNER JOIN users u ON u.id = p.user_id
+             WHERE u.role = 'user' AND COALESCE(u.excluded_from_system, 0) = 0
+             GROUP BY p.lifecycle_stage"
+        );
         if ($scRes) {
             while ($r = $scRes->fetch_assoc()) {
                 $st = (string)$r['lifecycle_stage'];
@@ -826,7 +992,7 @@ class CrmProfileService
             }
         }
 
-        $where = ["u.role = 'user'"];
+        $where = ["u.role = 'user'", "COALESCE(u.excluded_from_system, 0) = 0"];
         $types = '';
         $vals = [];
 
@@ -887,12 +1053,20 @@ class CrmProfileService
             array_push($vals, $like, $like, $like);
         }
 
+        $conversionTrack = strtolower(trim((string)($filters['conversion_track'] ?? '')));
+        if ($conversionTrack !== '' && in_array($conversionTrack, ['ftd_demo_nudge', 'ftd_demo_struggle', 'ftd_demo_winner', 'ftd_direct_deposit', 'plan_topup', 'plan_upgrade', 'wallet_to_plan', 'retention'], true)) {
+            $where[] = "p.conversion_track = ?";
+            $types .= 's';
+            $vals[] = $conversionTrack;
+        }
         $sortMap = [
-            'plan_readiness' => 'COALESCE(p.plan_readiness_score, 0) DESC, COALESCE(p.wallet_balance, 0) DESC',
-            'net_deposits'   => 'COALESCE(p.net_deposits, 0) DESC',
-            'wallet_balance' => 'COALESCE(p.wallet_balance, 0) DESC',
-            'churn_risk'     => 'COALESCE(p.churn_risk_score, 0) DESC',
-            'last_seen'      => 'COALESCE(p.last_seen_at, u.date_registered) DESC',
+            'plan_readiness'      => 'COALESCE(p.plan_readiness_score, 0) DESC, COALESCE(p.wallet_balance, 0) DESC',
+            'deposit_readiness'   => 'COALESCE(p.deposit_readiness_score, 0) DESC, COALESCE(p.demo_trades_count, 0) DESC',
+            'expansion_readiness' => 'COALESCE(p.expansion_readiness_score, 0) DESC, COALESCE(p.active_plan_profit, 0) DESC',
+            'net_deposits'        => 'COALESCE(p.net_deposits, 0) DESC',
+            'wallet_balance'      => 'COALESCE(p.wallet_balance, 0) DESC',
+            'churn_risk'          => 'COALESCE(p.churn_risk_score, 0) DESC',
+            'last_seen'           => 'COALESCE(p.last_seen_at, u.date_registered) DESC',
         ];
         $sortKey = strtolower(trim((string)($filters['sort'] ?? 'plan_readiness')));
         $orderBy = $sortMap[$sortKey] ?? $sortMap['plan_readiness'];
@@ -956,65 +1130,90 @@ class CrmProfileService
         $since = gmdate('Y-m-d H:i:s', time() - ($days * 86400));
 
         $k = [
-            'period_days'             => $days,
-            'total_users'             => 0,
-            'kyc_verified_users'      => 0,
-            'kyc_rate'                => 0.0,
-            'ftd_users'               => 0,
-            'ftd_rate'                => 0.0,
-            'paid_plan_users'         => 0,
-            'plan_conversion_rate'    => 0.0,
-            'expiring_plans_5d'       => 0,
-            'expired_plans'           => 0,
-            'ready_for_plan_count'    => 0,
-            'ready_for_plan_wallet'   => 0.0,
-            'period_deposits'         => 0.0,
-            'period_withdrawals'      => 0.0,
-            'period_net_deposits'     => 0.0,
-            'pending_deposits_count'  => 0,
-            'pending_deposits_amount' => 0.0,
+            'period_days'                => $days,
+            'acquisition_strategy'       => self::getAcquisitionStrategy(),
+            'options_enabled'            => PlatformService::isOptionsEnabled(true),
+            'cfds_enabled'               => PlatformService::isCfdsEnabled(true),
+            'total_users'                => 0,
+            'new_users_7d'               => 0,
+            'unfunded_users'             => 0,
+            'demo_active_users'          => 0,
+            'ftd_leads_count'            => 0,
+            'plan_expansion_count'       => 0,
+            'active_plan_topup_count'    => 0,
+            'kyc_verified_users'         => 0,
+            'kyc_rate'                   => 0.0,
+            'ftd_users'                  => 0,
+            'ftd_rate'                   => 0.0,
+            'paid_plan_users'            => 0,
+            'plan_conversion_rate'       => 0.0,
+            'expiring_plans_5d'          => 0,
+            'expired_plans'              => 0,
+            'ready_for_plan_count'       => 0,
+            'ready_for_plan_wallet'      => 0.0,
+            'period_deposits'            => 0.0,
+            'period_withdrawals'         => 0.0,
+            'period_net_deposits'        => 0.0,
+            'pending_deposits_count'     => 0,
+            'pending_deposits_amount'    => 0.0,
             'pending_withdrawals_count'  => 0,
             'pending_withdrawals_amount' => 0.0,
-            'pending_kyc_count'       => 0,
-            'dormant_traders_14d'     => 0,
-            'at_risk_vips'            => 0,
-            'options_active_traders'  => 0,
-            'running_automations'     => 0,
-            'open_cfds_positions'     => 0,
-            'plan_tier_breakdown'     => [],
-            'top_friction_pages'      => [],
-            'automation_roi'          => ['triggers' => 0, 'sent' => 0, 'conversions' => 0],
+            'pending_kyc_count'          => 0,
+            'dormant_traders_14d'        => 0,
+            'at_risk_vips'               => 0,
+            'options_active_traders'     => 0,
+            'running_automations'        => 0,
+            'open_cfds_positions'        => 0,
+            'plan_tier_breakdown'        => [],
+            'top_friction_pages'         => [],
+            'automation_roi'             => ['triggers' => 0, 'sent' => 0, 'conversions' => 0],
         ];
 
+        $cut7d = gmdate('Y-m-d H:i:s', time() - (7 * 86400));
         $uRes = $conn->query(
             "SELECT COUNT(*) AS tot,
+                    SUM(CASE WHEN date_registered >= '{$cut7d}' THEN 1 ELSE 0 END) AS new7,
                     SUM(CASE WHEN poi_status = 'verified' THEN 1 ELSE 0 END) AS kyc_v,
                     SUM(CASE WHEN (poi_submitted_at IS NOT NULL AND poi_status = 'unverified') OR (poa_submitted_at IS NOT NULL AND poa_status = 'unverified') THEN 1 ELSE 0 END) AS pkyc
-             FROM users WHERE role = 'user'"
+             FROM users
+             WHERE role = 'user' AND COALESCE(excluded_from_system, 0) = 0"
         );
         if ($uRes && ($ur = $uRes->fetch_assoc())) {
             $k['total_users'] = (int)$ur['tot'];
+            $k['new_users_7d'] = (int)$ur['new7'];
             $k['kyc_verified_users'] = (int)$ur['kyc_v'];
             $k['pending_kyc_count'] = (int)$ur['pkyc'];
         }
 
         $pRes = $conn->query(
             "SELECT
-                SUM(CASE WHEN ftd_completed = 1 THEN 1 ELSE 0 END) AS ftd_c,
-                SUM(CASE WHEN plan_status IN ('active','expiring_soon') THEN 1 ELSE 0 END) AS plan_c,
-                SUM(CASE WHEN plan_status = 'expiring_soon' THEN 1 ELSE 0 END) AS exp_soon,
-                SUM(CASE WHEN plan_status = 'expired' THEN 1 ELSE 0 END) AS exp_done,
-                SUM(CASE WHEN plan_status IN ('none','expired') AND plan_readiness_score >= 45 THEN 1 ELSE 0 END) AS ready_c,
-                COALESCE(SUM(CASE WHEN plan_status IN ('none','expired') AND plan_readiness_score >= 45 THEN wallet_balance ELSE 0 END), 0) AS ready_w,
-                SUM(CASE WHEN lifecycle_stage = 'dormant' THEN 1 ELSE 0 END) AS dorm_c,
-                SUM(CASE WHEN lifecycle_stage = 'at_risk' AND net_deposits >= 1000 THEN 1 ELSE 0 END) AS risk_vip
-             FROM crm_client_profiles"
+                SUM(CASE WHEN p.ftd_completed = 1 THEN 1 ELSE 0 END) AS ftd_c,
+                SUM(CASE WHEN p.ftd_completed = 0 AND p.wallet_balance <= 0 THEN 1 ELSE 0 END) AS unf_c,
+                SUM(CASE WHEN p.ftd_completed = 0 AND p.demo_trades_count > 0 THEN 1 ELSE 0 END) AS demo_u,
+                SUM(CASE WHEN p.ftd_completed = 0 AND p.wallet_balance <= 0 AND (p.deposit_readiness_score >= 25 OR p.demo_trades_count > 0 OR p.deposit_page_visits_7d > 0 OR u.basic_kyc_completed = 1) THEN 1 ELSE 0 END) AS ftd_leads,
+                SUM(CASE WHEN p.plan_status IN ('active','expiring_soon') THEN 1 ELSE 0 END) AS plan_c,
+                SUM(CASE WHEN p.plan_status = 'expiring_soon' THEN 1 ELSE 0 END) AS exp_soon,
+                SUM(CASE WHEN p.plan_status = 'expired' THEN 1 ELSE 0 END) AS exp_done,
+                SUM(CASE WHEN p.plan_status IN ('expiring_soon','expired') OR (p.plan_status = 'active' AND p.expansion_readiness_score >= 35) THEN 1 ELSE 0 END) AS exp_opp,
+                SUM(CASE WHEN p.plan_status = 'active' AND p.active_plan_slug IN ('basic','premium') AND p.expansion_readiness_score >= 35 THEN 1 ELSE 0 END) AS topup_opp,
+                SUM(CASE WHEN p.plan_status IN ('none','expired') AND p.wallet_balance > 0 AND p.plan_readiness_score >= 45 THEN 1 ELSE 0 END) AS ready_c,
+                COALESCE(SUM(CASE WHEN p.plan_status IN ('none','expired') AND p.wallet_balance > 0 AND p.plan_readiness_score >= 45 THEN p.wallet_balance ELSE 0 END), 0) AS ready_w,
+                SUM(CASE WHEN p.lifecycle_stage = 'dormant' THEN 1 ELSE 0 END) AS dorm_c,
+                SUM(CASE WHEN p.lifecycle_stage = 'at_risk' AND p.net_deposits >= 1000 THEN 1 ELSE 0 END) AS risk_vip
+             FROM crm_client_profiles p
+             INNER JOIN users u ON u.id = p.user_id
+             WHERE u.role = 'user' AND COALESCE(u.excluded_from_system, 0) = 0"
         );
         if ($pRes && ($pr = $pRes->fetch_assoc())) {
             $k['ftd_users'] = (int)$pr['ftd_c'];
+            $k['unfunded_users'] = (int)$pr['unf_c'];
+            $k['demo_active_users'] = (int)$pr['demo_u'];
+            $k['ftd_leads_count'] = (int)$pr['ftd_leads'];
             $k['paid_plan_users'] = (int)$pr['plan_c'];
             $k['expiring_plans_5d'] = (int)$pr['exp_soon'];
             $k['expired_plans'] = (int)$pr['exp_done'];
+            $k['plan_expansion_count'] = (int)$pr['exp_opp'];
+            $k['active_plan_topup_count'] = (int)$pr['topup_opp'];
             $k['ready_for_plan_count'] = (int)$pr['ready_c'];
             $k['ready_for_plan_wallet'] = round((float)$pr['ready_w'], 2);
             $k['dormant_traders_14d'] = (int)$pr['dorm_c'];
@@ -1030,12 +1229,14 @@ class CrmProfileService
         try {
             $payRes = $conn->query(
                 "SELECT
-                    COALESCE(SUM(CASE WHEN type = 'credit' AND status IN ('completed','approved','success') AND date >= '{$since}' THEN amount ELSE 0 END), 0) AS dep,
-                    COALESCE(SUM(CASE WHEN type = 'debit' AND status IN ('completed','approved','success') AND date >= '{$since}' THEN amount ELSE 0 END), 0) AS wd,
-                    SUM(CASE WHEN type = 'credit' AND status = 'pending' AND method IN ('crypto','bank','upi','paymento','card','paypal') THEN 1 ELSE 0 END) AS pdep_c,
-                    COALESCE(SUM(CASE WHEN type = 'credit' AND status = 'pending' AND method IN ('crypto','bank','upi','paymento','card','paypal') THEN amount ELSE 0 END), 0) AS pdep_a
-                 FROM payments
-                 WHERE method NOT IN ('bot_trade','order','transfer')"
+                    COALESCE(SUM(CASE WHEN py.type = 'credit' AND py.status IN ('completed','approved','success') AND py.date >= '{$since}' THEN py.amount ELSE 0 END), 0) AS dep,
+                    COALESCE(SUM(CASE WHEN py.type = 'debit' AND py.status IN ('completed','approved','success') AND py.date >= '{$since}' THEN py.amount ELSE 0 END), 0) AS wd,
+                    SUM(CASE WHEN py.type = 'credit' AND py.status = 'pending' AND py.method IN ('crypto','bank','upi','paymento','card','paypal') THEN 1 ELSE 0 END) AS pdep_c,
+                    COALESCE(SUM(CASE WHEN py.type = 'credit' AND py.status = 'pending' AND py.method IN ('crypto','bank','upi','paymento','card','paypal') THEN py.amount ELSE 0 END), 0) AS pdep_a
+                 FROM payments py
+                 INNER JOIN users u ON u.id = py.user_id
+                 WHERE u.role = 'user' AND COALESCE(u.excluded_from_system, 0) = 0
+                   AND py.method NOT IN ('bot_trade','order','transfer')"
             );
             if ($payRes && ($r = $payRes->fetch_assoc())) {
                 $k['period_deposits'] = round((float)$r['dep'], 2);
@@ -1044,7 +1245,12 @@ class CrmProfileService
                 $k['pending_deposits_count'] = (int)$r['pdep_c'];
                 $k['pending_deposits_amount'] = round((float)$r['pdep_a'], 2);
             }
-            $wdRes = $conn->query("SELECT COUNT(*) AS c, COALESCE(SUM(amount), 0) AS a FROM pending_withdrawals");
+            $wdRes = $conn->query(
+                "SELECT COUNT(*) AS c, COALESCE(SUM(w.amount), 0) AS a
+                 FROM pending_withdrawals w
+                 INNER JOIN users u ON u.id = w.user_id
+                 WHERE u.role = 'user' AND COALESCE(u.excluded_from_system, 0) = 0"
+            );
             if ($wdRes && ($w = $wdRes->fetch_assoc())) {
                 $k['pending_withdrawals_count'] = (int)$w['c'];
                 $k['pending_withdrawals_amount'] = round((float)$w['a'], 2);
@@ -1053,7 +1259,13 @@ class CrmProfileService
 
         // Plan tier breakdown
         try {
-            $ptRes = $conn->query("SELECT plan_slug, COUNT(*) AS c, COALESCE(SUM(funded_amount), 0) AS vol FROM user_plans WHERE status = 'active' GROUP BY plan_slug ORDER BY vol DESC");
+            $ptRes = $conn->query(
+                "SELECT up.plan_slug, COUNT(*) AS c, COALESCE(SUM(up.funded_amount), 0) AS vol
+                 FROM user_plans up
+                 INNER JOIN users u ON u.id = up.user_id
+                 WHERE up.status = 'active' AND u.role = 'user' AND COALESCE(u.excluded_from_system, 0) = 0
+                 GROUP BY up.plan_slug ORDER BY vol DESC"
+            );
             if ($ptRes) {
                 while ($r = $ptRes->fetch_assoc()) {
                     $k['plan_tier_breakdown'][] = [
@@ -1068,17 +1280,32 @@ class CrmProfileService
         // Options & CFDs pulse
         if (PlatformService::isOptionsEnabled(true)) {
             try {
-                $oRes = $conn->query("SELECT COUNT(DISTINCT user_id) AS u FROM options_contracts WHERE created_at >= '{$since}'");
+                $oRes = $conn->query(
+                    "SELECT COUNT(DISTINCT oc.user_id) AS u
+                     FROM options_contracts oc
+                     INNER JOIN users u ON u.id = oc.user_id
+                     WHERE oc.created_at >= '{$since}' AND u.role = 'user' AND COALESCE(u.excluded_from_system, 0) = 0"
+                );
                 if ($oRes && ($r = $oRes->fetch_assoc())) $k['options_active_traders'] = (int)$r['u'];
             } catch (\Throwable $e) {}
             try {
-                $aRes = $conn->query("SELECT COUNT(*) AS c FROM options_automation_sessions WHERE status = 'running'");
+                $aRes = $conn->query(
+                    "SELECT COUNT(*) AS c
+                     FROM options_automation_sessions oa
+                     INNER JOIN users u ON u.id = oa.user_id
+                     WHERE oa.status = 'running' AND u.role = 'user' AND COALESCE(u.excluded_from_system, 0) = 0"
+                );
                 if ($aRes && ($r = $aRes->fetch_assoc())) $k['running_automations'] = (int)$r['c'];
             } catch (\Throwable $e) {}
         }
         if (PlatformService::isCfdsEnabled(true)) {
             try {
-                $cfRes = $conn->query("SELECT COUNT(*) AS c FROM cfds_positions WHERE status = 'open'");
+                $cfRes = $conn->query(
+                    "SELECT COUNT(*) AS c
+                     FROM cfds_positions cp
+                     INNER JOIN users u ON u.id = cp.user_id
+                     WHERE cp.status = 'open' AND u.role = 'user' AND COALESCE(u.excluded_from_system, 0) = 0"
+                );
                 if ($cfRes && ($r = $cfRes->fetch_assoc())) $k['open_cfds_positions'] = (int)$r['c'];
             } catch (\Throwable $e) {}
         }
@@ -1086,13 +1313,15 @@ class CrmProfileService
         // Top drop-off / friction pages
         try {
             $fRes = $conn->query(
-                "SELECT page_slug, MAX(page_title) AS page_title, MAX(page_category) AS page_category,
+                "SELECT pv.page_slug, MAX(pv.page_title) AS page_title, MAX(pv.page_category) AS page_category,
                         COUNT(*) AS total_events,
-                        SUM(CASE WHEN event_type = 'friction' THEN 1 ELSE 0 END) AS friction_hits,
-                        COUNT(DISTINCT COALESCE(CAST(user_id AS CHAR), guest_token)) AS unique_visitors
-                 FROM crm_page_visits
-                 WHERE visited_at >= '{$since}'
-                 GROUP BY page_slug
+                        SUM(CASE WHEN pv.event_type = 'friction' THEN 1 ELSE 0 END) AS friction_hits,
+                        COUNT(DISTINCT COALESCE(CAST(pv.user_id AS CHAR), pv.guest_token)) AS unique_visitors
+                 FROM crm_page_visits pv
+                 LEFT JOIN users u ON u.id = pv.user_id
+                 WHERE pv.visited_at >= '{$since}'
+                   AND (pv.user_id IS NULL OR COALESCE(u.excluded_from_system, 0) = 0)
+                 GROUP BY pv.page_slug
                  HAVING friction_hits > 0 OR page_category IN ('deposit','kyc','plans')
                  ORDER BY friction_hits DESC, total_events DESC
                  LIMIT 8"

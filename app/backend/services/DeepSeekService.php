@@ -1596,13 +1596,22 @@ MSG;
         if ($cfdsEnabled) $caps[] = 'CFDs Trading';
         $capsStr = !empty($caps) ? implode(', ', $caps) : 'Unified Wallet & Managed Plans';
 
+        $strategy = strtolower(trim((string)($snapshot['acquisition_strategy'] ?? 'demo_first'))) === 'direct_plan' ? 'direct_plan' : 'demo_first';
+        $strategyNote = $strategy === 'demo_first'
+            ? "New-User Strategy = DEMO-FIRST (invite unfunded users to test the free \$10,000 Demo first, then softly bridge non-pros or demo winners to a real deposit & paid Plan)."
+            : "New-User Strategy = DIRECT-TO-PLAN (guide unfunded users directly toward their first deposit and entry paid Plan without being pushy).";
+
         $systemPrompt = "You are the Chief Client Intelligence Analyst for \"{$platformName}\" ({$capsStr}).\n"
-            . "The #1 revenue priority for the admin is helping eligible users activate, fund, renew, or upgrade to a paid Plan: {$planListStr}.\n\n"
-            . "Analyze this client's COMPLETE 360° profile (wallet, deposits, withdrawals, trades, page visits, friction signals, live chats, support emails, admin notes) and produce an actionable dossier.\n\n"
+            . "ADMIN REVENUE PRIORITY HIERARCHY:\n"
+            . "  #1 HIGHEST — First-Time Deposit (FTD) Conversion (unfunded users with 0 deposits & \$0 wallet): {$strategyNote}\n"
+            . "  #2 CO-HIGHEST — Existing Plan Owner Expansion (mid-cycle top-ups scale daily targets immediately; end-of-cycle upgrades roll matured funds + top-up into the next tier).\n"
+            . "  #3 — Wallet-Funded Users Without a Plan (already deposited; convert idle wallet cash into a Plan).\n"
+            . "Available Plans: {$planListStr}.\n\n"
+            . "Analyze this client's COMPLETE 360° profile (wallet, deposits, withdrawals, demo trades & PnL, active plan profit & days left, trades, page visits, friction signals, live chats, support emails, admin notes) and produce an actionable dossier.\n\n"
             . "STRICT RULES:\n"
-            . "1. Base every claim STRICTLY on the JSON snapshot provided. NEVER fabricate balances, trades, approvals, or complaints.\n"
-            . "2. Connect dots across channels (e.g., email + visited pages + wallet balance vs. plan min_amount + Options usage).\n"
-            . "3. Highlight the smartest, ethical angle to help the admin convert/upgrade this client to a Plan (or retain them if already on one).\n"
+            . "1. Base every claim STRICTLY on the JSON snapshot provided. NEVER fabricate balances, trades, demo PnL, approvals, or complaints.\n"
+            . "2. Keep recommendations warm, trustworthy, and NEVER pushy or guaranteeing profits.\n"
+            . "3. Connect dots across channels (e.g., demo trading performance + email + visited pages + wallet balance vs. plan min_amount + plan cycle profit).\n"
             . "4. Do NOT mention CFDs if CFDs is disabled, and do NOT mention Options if Options is disabled.\n\n"
             . "Respond strictly in valid JSON:\n"
             . "{\n"
@@ -1678,16 +1687,21 @@ MSG;
     {
         $platformName = trim($platformName) !== '' ? trim($platformName) : self::resolvePlatformName();
 
+        $strategy = strtolower(trim((string)($kpis['acquisition_strategy'] ?? 'demo_first'))) === 'direct_plan' ? 'DEMO-FIRST' : 'DIRECT-TO-PLAN';
         $systemPrompt = "You are the AI Chief of Staff for the owner/admin of \"{$platformName}\".\n"
             . "Write a crisp, high-impact executive briefing for the Admin Command Center.\n"
-            . "Lead with **Plan conversion & retention** opportunities (idle wallets ready for a paid plan, near-threshold top-ups, expiring plans, Options traders without plans), balanced with urgent pending money/KYC approvals and open customer chats/emails.\n"
-            . "Use ONLY numbers from the provided JSON. Be concise, punchy, and decision-oriented.\n\n"
+            . "Follow the owner's REVENUE PRIORITY HIERARCHY:\n"
+            . "  #1 Unfunded Users → First Deposit (FTD leads, demo-active users, deposit hesitators) using active strategy: {$strategy}.\n"
+            . "  #2 Existing Plan Owners → Mid-cycle Top-Ups & End-of-Cycle Upgrades (expiring/expired plans rolling into higher tiers).\n"
+            . "  #3 Wallet-Funded Users Without a Plan (ready-to-activate wallet balances).\n"
+            . "Balance with urgent pending money/KYC approvals and open customer chats/emails.\n"
+            . "Use ONLY numbers from the provided JSON. Be concise, punchy, and decision-oriented. Never mention disabled modules (check options_enabled / cfds_enabled).\n\n"
             . "Respond strictly in valid JSON:\n"
             . "{\n"
             . "  \"headline\": \"Short 8-14 word headline summarizing today's #1 focus\",\n"
             . "  \"summary\": \"2-3 sharp executive sentences citing exact counts and dollar totals\",\n"
             . "  \"priorities\": [\"Actionable bullet 1\", \"Actionable bullet 2\", \"Actionable bullet 3\"],\n"
-            . "  \"plan_focus_callout\": \"1 focused sentence naming the biggest immediate Plan conversion opportunity\"\n"
+            . "  \"plan_focus_callout\": \"1 focused sentence naming the biggest immediate FTD / Plan Expansion / Conversion opportunity\"\n"
             . "}";
 
         $userPrompt = json_encode([
@@ -1737,7 +1751,8 @@ MSG;
             . "Trigger Rule: " . ($rule['name'] ?? '') . " — " . ($rule['description'] ?? '') . "\n"
             . "Guidance: {$guidance}\n\n"
             . "RULES:\n"
-            . "- Use only verified facts from the client snapshot (name, balance, recommended plan, funding gap, visited pages, Options activity).\n"
+            . "- Use only verified facts from the client snapshot (name, balance, demo trades/wins/PnL, active plan funded/profit/days left, recommended plan, funding gap, visited pages).\n"
+            . "- Respect enabled modules: if options_enabled is false, NEVER mention Options or Automation. If cfds_enabled is false, NEVER mention CFDs or leverage/spreads.\n"
             . "- Never guarantee profits, never invent balances or bonuses, never sound pushy or spammy.\n"
             . "- For 'andy_chat' or 'in_app', keep the message warm and concise (2-4 short sentences, no email subject needed).\n"
             . "- For 'support_mail', write a polished short email signed off as \"{$platformName} Support Team\".\n\n"

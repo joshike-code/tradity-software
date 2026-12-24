@@ -113,17 +113,36 @@ class ActivityService
                         'date'       => $date,
                     ]);
                 }
-                // Alert Telegram for login / account-closure actions (skip passkey duplicates already sent by NotificationService)
+                // Alert Telegram for login / account-closure actions (skip passkey duplicates, admin/superadmin logins, and excluded test users)
                 if (stripos((string)$action, 'passkey') === false && preg_match('/login|sign.?in|close|suspend|register/i', (string)$action)) {
                     try {
-                        require_once __DIR__ . '/TelegramService.php';
-                        TelegramService::notifyUserAction(
-                            'users',
-                            'User Activity: ' . (string)$action,
-                            "Status: {$status}\nBrowser: {$browser}\nCountry: {$country}",
-                            is_numeric($user_id) ? (int)$user_id : null,
-                            ['ip' => $ip_address, 'silent' => false]
-                        );
+                        $uidInt = is_numeric($user_id) ? (int)$user_id : 0;
+                        $shouldSkipTelegram = false;
+                        if ($uidInt > 0) {
+                            $uChk = $conn->prepare("SELECT role, COALESCE(excluded_from_system, 0) AS excluded_from_system FROM users WHERE id = ? LIMIT 1");
+                            if ($uChk) {
+                                $uChk->bind_param("i", $uidInt);
+                                $uChk->execute();
+                                $uRow = $uChk->get_result()->fetch_assoc();
+                                $uChk->close();
+                                if ($uRow) {
+                                    $uRole = strtolower(trim((string)($uRow['role'] ?? 'user')));
+                                    if (in_array($uRole, ['superadmin', 'admin'], true) || !empty($uRow['excluded_from_system'])) {
+                                        $shouldSkipTelegram = true;
+                                    }
+                                }
+                            }
+                        }
+                        if (!$shouldSkipTelegram) {
+                            require_once __DIR__ . '/TelegramService.php';
+                            TelegramService::notifyUserAction(
+                                'users',
+                                'User Activity: ' . (string)$action,
+                                "Status: {$status}\nBrowser: {$browser}\nCountry: {$country}",
+                                $uidInt > 0 ? $uidInt : null,
+                                ['ip' => $ip_address, 'silent' => false]
+                            );
+                        }
                     } catch (\Throwable $te) {
                         error_log("ActivityService Telegram hook error: " . $te->getMessage());
                     }

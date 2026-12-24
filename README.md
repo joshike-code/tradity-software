@@ -15,7 +15,8 @@ Live demo: https://traditi.degiantstore.live
 
 - ✅ PHP API backend (connect via `/app/backend/api/`)
 - ✅ Websocket server for live trade, real-time notifications, live chat and more (Rachet/React PHP)
-- ✅ Powerful AI features with deepseek api (custom extensions builder, AI chat support, AI trading analysis and more)
+- ✅ Native AI features with deepseek api (custom extensions builder, AI chat support, AI trading analysis and Admin Copilot)
+- ✅ Powerful CRM system with 360-degree view of clients and prospects
 - ✅ Advanced trading charts and trading tools integration
 - ✅ ES6 JavaScript frontend (bundled with Webpack, transpiled with Babel)
 - ✅ JWT-based secure authentication

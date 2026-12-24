@@ -49,6 +49,8 @@ switch ($_SERVER['REQUEST_METHOD']) {
                 UserController::updateVerificationStatus($id);
             } elseif($action === 'request-tax-info') {
                 UserController::updateTaxInfoRequirement($id);
+            } elseif($action === 'exclude-from-system') {
+                UserController::updateExcludeFromSystem($id);
             } else {
                 Response::error('Invalid action', 400);
             }

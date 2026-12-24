@@ -2145,6 +2145,8 @@ class ChatService {
             $sessionId = (int)$session['id'];
         }
 
+        // Note: Intentionally inserts directly into chat_messages (does NOT call TelegramService::onChatMessageSaved)
+        // and tags proactive_crm_nudge=true so unsolicited Andy nudges never spam Telegram before the user replies.
         $metaPayload = array_merge(['proactive_crm_nudge' => true], $meta);
         $metaJson = json_encode($metaPayload, JSON_UNESCAPED_SLASHES);
         $now = gmdate('Y-m-d H:i:s');

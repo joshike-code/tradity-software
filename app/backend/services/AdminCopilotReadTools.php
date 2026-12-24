@@ -343,6 +343,9 @@ class AdminCopilotReadTools
                 array_push($params, $like, $like, $like, $like, $like, $like);
             }
         }
+        if (empty($args['include_excluded'])) {
+            $where[] = "COALESCE(u.excluded_from_system, 0) = 0";
+        }
         if (in_array($status, ['active', 'suspended', 'closed'], true)) {
             $where[] = "u.status = ?";
             $types .= 's';
@@ -383,6 +386,7 @@ class AdminCopilotReadTools
         $sql = "SELECT
                     u.id AS user_id,
                     u.fname, u.lname, u.email, u.phone, u.reg_country, u.status,
+                    COALESCE(u.excluded_from_system, 0) AS excluded_from_system,
                     u.wallet_balance, u.first_deposit, u.date_registered,
                     u.basic_kyc_completed, u.poi_status, u.poa_status, u.tax_info_required, u.tax_info_filled,
                     COALESCE(p.lifecycle_stage, 'new_lead') AS lifecycle_stage,
@@ -567,7 +571,7 @@ class AdminCopilotReadTools
             SUM(CASE WHEN basic_kyc_completed = 1 AND poi_status = 'verified' AND poa_status = 'verified' THEN 1 ELSE 0 END) AS full_kyc_verified,
             SUM(CASE WHEN status = 'suspended' THEN 1 ELSE 0 END) AS suspended_users,
             SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) AS closed_users
-            FROM users WHERE role = 'user'");
+            FROM users WHERE role = 'user' AND COALESCE(excluded_from_system, 0) = 0");
         $kycBreakdown = $kycRes ? $kycRes->fetch_assoc() : [];
 
         // Options & Automation

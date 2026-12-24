@@ -469,7 +469,7 @@ class AdminCopilotActionTools
                 $userRow = null;
                 if ($sub !== 'create_user') {
                     if ($uid <= 0) return ['ok' => false, 'error' => 'user_id is required.'];
-                    $r = $conn->query("SELECT id, fname, lname, email, phone, status, poi_status, poa_status, tax_info_required FROM users WHERE id = {$uid} LIMIT 1");
+                    $r = $conn->query("SELECT id, fname, lname, email, phone, status, COALESCE(excluded_from_system, 0) AS excluded_from_system, poi_status, poa_status, tax_info_required FROM users WHERE id = {$uid} LIMIT 1");
                     $userRow = $r ? $r->fetch_assoc() : null;
                     if (!$userRow) return ['ok' => false, 'error' => "User #{$uid} not found."];
                 }
@@ -489,6 +489,10 @@ class AdminCopilotActionTools
                     $newReq = self::toBool($args['required'] ?? false);
                     $title = ($newReq ? 'Require' : 'Remove') . " Tax Info for {$uLabel}";
                     $changes[] = ['label' => 'Tax Info Required', 'before' => !empty($userRow['tax_info_required']) ? 'true' : 'false', 'after' => $newReq ? 'true' : 'false'];
+                } elseif ($sub === 'toggle_exclude_from_system') {
+                    $newEx = self::toBool($args['excluded'] ?? true);
+                    $title = ($newEx ? 'Exclude' : 'Restore') . " {$uLabel} " . ($newEx ? 'from' : 'to') . " System Analytics";
+                    $changes[] = ['label' => 'Excluded from System', 'before' => !empty($userRow['excluded_from_system']) ? 'true' : 'false', 'after' => $newEx ? 'true' : 'false'];
                 } elseif ($sub === 'update_profile') {
                     $title = "Update Profile: {$uLabel}";
                     foreach ($fields as $k => $v) $changes[] = ['label' => (string)$k, 'before' => self::fmtVal($userRow[$k] ?? ''), 'after' => self::fmtVal($v)];
@@ -985,6 +989,7 @@ class AdminCopilotActionTools
                     if ($sub === 'update_profile') return UserService::updateUserProfile($uid, $f);
                     if ($sub === 'verify_kyc') return UserService::updateVerificationStatus($uid, ['doc_type' => $args['doc_type'] ?? 'poi', 'status' => $args['status'] ?? 'verified', 'reason' => $args['reason'] ?? '']);
                     if ($sub === 'toggle_tax_info') return UserService::updateTaxInfoRequirement($uid, ['required' => self::toBool($args['required'] ?? false)]);
+                    if ($sub === 'toggle_exclude_from_system') return UserService::updateExcludeFromSystem($uid, ['excluded' => self::toBool($args['excluded'] ?? true)]);
                     if ($sub === 'create_user') return UserService::createNewUser($f);
                     if ($sub === 'delete_user') return UserService::deleteUser($uid, 'user');
                     throw new \InvalidArgumentException('Invalid sub_action');

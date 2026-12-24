@@ -50,11 +50,21 @@ class CrmAiService
             'poi_status'             => $user['poi_status'] ?? 'unverified',
             'poa_status'             => $user['poa_status'] ?? 'unverified',
             'active_plan_slug'       => $profile['active_plan_slug'],
+            'active_plan_funded'     => $profile['active_plan_funded'] ?? 0,
+            'active_plan_profit'     => $profile['active_plan_profit'] ?? 0,
+            'active_plan_days_left'  => $profile['active_plan_days_left'] ?? null,
             'plan_status'            => $profile['plan_status'],
             'plan_expires_at'        => $profile['plan_expires_at'],
             'recommended_plan_slug'  => $profile['recommended_plan_slug'],
             'plan_funding_gap'       => $profile['plan_funding_gap'],
             'plan_readiness_score'   => $profile['plan_readiness_score'],
+            'deposit_readiness_score'=> $profile['deposit_readiness_score'] ?? 0,
+            'expansion_readiness_score' => $profile['expansion_readiness_score'] ?? 0,
+            'conversion_track'       => $profile['conversion_track'] ?? 'ftd_demo_nudge',
+            'acquisition_strategy'   => CrmProfileService::getAcquisitionStrategy(),
+            'demo_trades_count'      => $profile['demo_trades_count'] ?? 0,
+            'demo_wins_count'        => $profile['demo_wins_count'] ?? 0,
+            'demo_net_pnl'           => $profile['demo_net_pnl'] ?? 0,
             'total_trades_count'     => $profile['total_trades_count'],
             'options_trades_count'   => $profile['options_trades_count'],
             'automation_status'      => $profile['automation_status'],
@@ -181,7 +191,41 @@ class CrmAiService
         $insights = [];
         $tags = [];
 
-        if ($p['plan_status'] === 'none' && $gap <= 0 && (float)$p['wallet_balance'] > 0 && $p['recommended_plan_slug']) {
+        $track = (string)($p['conversion_track'] ?? 'ftd_demo_nudge');
+        $demoCnt = (int)($p['demo_trades_count'] ?? 0);
+        $demoPnl = (float)($p['demo_net_pnl'] ?? 0);
+        $planProfit = (float)($p['active_plan_profit'] ?? 0);
+        $planDaysLeft = $p['active_plan_days_left'] ?? null;
+        $optionsEnabled = PlatformService::isOptionsEnabled(true);
+        $cfdsEnabled = PlatformService::isCfdsEnabled(true);
+        $demoLabel = ($optionsEnabled && $cfdsEnabled) ? 'Options/CFDs Demo' : ($optionsEnabled ? 'Options Demo' : ($cfdsEnabled ? 'CFDs Demo' : 'Demo'));
+
+        if ($track === 'plan_upgrade' || $p['plan_status'] === 'expiring_soon' || $p['plan_status'] === 'expired') {
+            $planPitch = "Plan cycle ending/ended" . ($planProfit > 0 ? " (+\$" . number_format($planProfit, 2) . " profit)" : "") . " — prime window to roll matured funds and upgrade to {$recPlan}.";
+            $nextAction = "Draft an upgrade/renewal pitch highlighting cycle performance and {$recPlan} benefits.";
+            $tags[] = 'plan-upgrade';
+        } elseif ($track === 'plan_topup' && $p['plan_status'] === 'active') {
+            $dText = $planDaysLeft !== null ? "{$planDaysLeft}d left" : "active cycle";
+            $planPitch = "Active plan holder ({$dText}" . ($planProfit > 0 ? ", +\$" . number_format($planProfit, 2) . " profit" : "") . ") — mid-cycle top-up scales daily targets immediately.";
+            $nextAction = "Share a friendly mid-cycle top-up note showing how extra funding boosts daily targets.";
+            $tags[] = 'plan-topup';
+        } elseif ($track === 'ftd_demo_winner') {
+            $planPitch = "{$name} earned +\$" . number_format($demoPnl, 2) . " simulated profit over {$demoCnt} {$demoLabel} trades — ideal moment to transition to a real deposit & {$recPlan}.";
+            $nextAction = "Congratulate on Demo momentum and offer a low-pressure start with {$recPlan}.";
+            $tags[] = 'demo-winner';
+        } elseif ($track === 'ftd_demo_struggle') {
+            $planPitch = "{$name} has tried {$demoCnt} {$demoLabel} trades with mixed results — gently introduce {$recPlan} so they do not have to guess trades manually.";
+            $nextAction = "Send a supportive Demo-to-Plan bridge message via Andy AI or Support Mail.";
+            $tags[] = 'demo-bridge';
+        } elseif ($track === 'ftd_demo_nudge') {
+            $planPitch = "Unfunded signup with 0 demo trades yet — invite warmly to explore the free \$10,000 {$demoLabel} first with zero pressure.";
+            $nextAction = "Send a welcoming {$demoLabel} invite via Andy AI.";
+            $tags[] = 'try-demo-first';
+        } elseif ($track === 'ftd_direct_deposit') {
+            $planPitch = "Unfunded signup (Direct-to-Plan strategy) — guide smoothly toward their first deposit and {$recPlan}.";
+            $nextAction = "Share easiest deposit method and {$recPlan} overview.";
+            $tags[] = 'ftd-direct';
+        } elseif ($p['plan_status'] === 'none' && $gap <= 0 && (float)$p['wallet_balance'] > 0 && $p['recommended_plan_slug']) {
             $planPitch = "{$name} already holds \${$wallet} in their wallet—enough to activate {$recPlan} with zero extra deposit.";
             $nextAction = "Send a personalized {$recPlan} activation guide via Support Mail or Andy AI.";
             $tags[] = 'plan-ready-wallet';
@@ -190,12 +234,8 @@ class CrmAiService
             $planPitch = "Just \${$gapStr} more in wallet funds unlocks {$recPlan} (current wallet: \${$wallet}).";
             $nextAction = "Invite {$name} to top up \${$gapStr} to qualify for {$recPlan}.";
             $tags[] = 'near-plan-gap';
-        } elseif ($p['plan_status'] === 'expiring_soon') {
-            $planPitch = "Current plan expires soon—ideal window to renew or upgrade to the next tier.";
-            $nextAction = "Send a renewal/upgrade reminder referencing their active cycle.";
-            $tags[] = 'plan-expiring';
         } else {
-            $planPitch = "Keep monitoring page intent and Options activity to position {$recPlan}.";
+            $planPitch = "Keep monitoring page intent and trading activity to position {$recPlan}.";
             $nextAction = "Review recent activity and engage via Andy AI or Support Mail.";
         }
 
@@ -240,9 +280,10 @@ class CrmAiService
         $limit = max(1, min(20, $limit));
 
         $res = $conn->query(
-            "SELECT user_id FROM crm_client_profiles
-             WHERE profile_dirty = 1
-             ORDER BY COALESCE(last_seen_at, updated_at) DESC, plan_readiness_score DESC
+            "SELECT p.user_id FROM crm_client_profiles p
+             INNER JOIN users u ON u.id = p.user_id
+             WHERE p.profile_dirty = 1 AND u.role = 'user' AND COALESCE(u.excluded_from_system, 0) = 0
+             ORDER BY COALESCE(p.last_seen_at, p.updated_at) DESC, p.deposit_readiness_score DESC, p.expansion_readiness_score DESC, p.plan_readiness_score DESC
              LIMIT {$limit}"
         );
         if (!$res) {
@@ -309,20 +350,25 @@ class CrmAiService
             $priorities = $ai['priorities'];
             $planCallout = $ai['plan_focus_callout'];
         } else {
-            // Sharp deterministic fallback briefing
-            $headline = "{$kpis['ready_for_plan_count']} plan-ready lead(s) & " . ($kpis['pending_deposits_count'] + $kpis['pending_withdrawals_count'] + $kpis['pending_kyc_count']) . " pending review(s)";
-            $summary = "{$kpis['paid_plan_users']} active paid Plan holder(s) ({$kpis['plan_conversion_rate']}% conversion). "
-                . "Ready-to-buy prospects hold $" . number_format((float)$kpis['ready_for_plan_wallet'], 2) . " in wallets. "
-                . "Pending reviews: {$kpis['pending_deposits_count']} deposit(s), {$kpis['pending_withdrawals_count']} withdrawal(s), {$kpis['pending_kyc_count']} KYC submission(s).";
+            // Sharp deterministic fallback briefing (FTD #1, Expansion #2, Wallet→Plan #3)
+            $pendTotal = (int)$kpis['pending_deposits_count'] + (int)$kpis['pending_withdrawals_count'] + (int)$kpis['pending_kyc_count'];
+            $ftdLeads = (int)($kpis['ftd_leads_count'] ?? 0);
+            $demoUsers = (int)($kpis['demo_active_users'] ?? 0);
+            $expOpp = (int)($kpis['plan_expansion_count'] ?? 0);
+            $stratLbl = ($kpis['acquisition_strategy'] ?? 'demo_first') === 'direct_plan' ? 'Direct-to-Plan' : 'Demo-First';
+            $headline = "{$ftdLeads} FTD deposit lead(s), {$expOpp} plan expansion(s) & {$pendTotal} pending review(s)";
+            $summary = "Total users: {$kpis['total_users']} (+{$kpis['new_users_7d']} this week) · {$kpis['ftd_users']} funded · {$kpis['paid_plan_users']} active paid Plan(s) ({$kpis['plan_conversion_rate']}% conv). "
+                . "Strategy: {$stratLbl} with {$demoUsers} unfunded user(s) practicing on Demo and {$kpis['ready_for_plan_count']} wallet-ready prospect(s) holding $" . number_format((float)$kpis['ready_for_plan_wallet'], 2) . ".";
             $priorities = [];
             if ($kpis['pending_withdrawals_count'] > 0) $priorities[] = "Review {$kpis['pending_withdrawals_count']} pending withdrawal(s) totaling $" . number_format((float)$kpis['pending_withdrawals_amount'], 2);
             if ($kpis['pending_deposits_count'] > 0) $priorities[] = "Verify {$kpis['pending_deposits_count']} pending deposit(s) totaling $" . number_format((float)$kpis['pending_deposits_amount'], 2);
-            if ($kpis['ready_for_plan_count'] > 0) $priorities[] = "Pitch paid Plans to {$kpis['ready_for_plan_count']} wallet-ready prospect(s)";
-            if ($kpis['expiring_plans_5d'] > 0) $priorities[] = "Follow up on {$kpis['expiring_plans_5d']} plan(s) expiring in 5 days";
+            if ($ftdLeads > 0) $priorities[] = "Nurture {$ftdLeads} unfunded FTD lead(s) ({$demoUsers} on Demo) using {$stratLbl}";
+            if ($expOpp > 0) $priorities[] = "Pitch top-up / upgrade to {$expOpp} existing Plan holder(s) ({$kpis['expiring_plans_5d']} expiring soon)";
+            if ($kpis['ready_for_plan_count'] > 0) $priorities[] = "Convert {$kpis['ready_for_plan_count']} wallet-funded prospect(s) to paid Plans";
             if (empty($priorities)) $priorities[] = "Monitor live visitor activity and follow up with active prospects.";
-            $planCallout = $kpis['ready_for_plan_count'] > 0
-                ? "{$kpis['ready_for_plan_count']} user(s) have high plan readiness holding $" . number_format((float)$kpis['ready_for_plan_wallet'], 2) . " combined."
-                : "Guide new signups and Options traders toward your paid Plans.";
+            $planCallout = $ftdLeads > 0
+                ? "Priority #1: {$ftdLeads} unfunded lead(s) ready for non-pushy {$stratLbl} nurturing; Priority #2: {$expOpp} Plan holder(s) ready for top-up or tier upgrade."
+                : ($expOpp > 0 ? "{$expOpp} Plan holder(s) primed for mid-cycle top-up or renewal upgrade." : "Guide new signups toward Demo practice and paid Plans.");
         }
 
         $pJson = json_encode($priorities, JSON_UNESCAPED_SLASHES);
@@ -354,7 +400,7 @@ class CrmAiService
         ];
     }
 
-    public static function generateCustomPlanPitch(int $userId, string $channel = 'support_mail', ?string $targetPlanSlug = null): array
+    public static function generateCustomPlanPitch(int $userId, string $channel = 'support_mail', ?string $targetPlanSlug = null, string $pitchGoal = 'auto'): array
     {
         $data = CrmProfileService::getClient360($userId);
         $p = $data['profile'];
@@ -370,24 +416,68 @@ class CrmAiService
             }
         }
         $gap = max(0.0, round($minAmount - (float)$p['wallet_balance'], 2));
-        $rule = [
-            'name'               => "Plan Conversion Pitch ({$planName})",
-            'description'        => "Convert/upgrade client to {$planName} plan.",
-            'channel'            => $channel,
-            'ai_prompt_guidance' => $gap <= 0
+        $optionsEnabled = !empty($data['feature_flags']['options_enabled']);
+        $cfdsEnabled = !empty($data['feature_flags']['cfds_enabled']);
+        $demoLabel = ($optionsEnabled && $cfdsEnabled) ? 'Options Demo or CFDs Demo' : ($optionsEnabled ? 'Options Demo' : ($cfdsEnabled ? 'CFDs Demo' : 'Demo account'));
+        $planPerk = ($optionsEnabled && $cfdsEnabled)
+            ? 'AI-assisted Options Automation plus tighter CFDs spreads and higher leverage'
+            : ($optionsEnabled ? 'hands-off Options AI Automation with structured daily cycles' : ($cfdsEnabled ? 'tighter CFDs spreads and higher leverage' : 'managed plan benefits'));
+
+        $goal = strtolower(trim($pitchGoal));
+        if ($goal === '' || $goal === 'auto') {
+            $goal = (string)($p['conversion_track'] ?? 'wallet_to_plan');
+        }
+        $demoCnt = (int)($p['demo_trades_count'] ?? 0);
+        $demoPnl = (float)($p['demo_net_pnl'] ?? 0);
+        $planFunded = (float)($p['active_plan_funded'] ?? 0);
+        $planProfit = (float)($p['active_plan_profit'] ?? 0);
+
+        $ruleName = match ($goal) {
+            'ftd_demo_nudge'     => "Demo-First Onboarding Invite ({$demoLabel})",
+            'ftd_demo_struggle'  => "Demo → {$planName} Plan Bridge",
+            'ftd_demo_winner'    => "Demo Winner → Real Deposit & {$planName}",
+            'ftd_direct_deposit', 'ftd_deposit' => "First Deposit & {$planName} Starter",
+            'plan_topup'         => "Mid-Cycle Plan Top-Up",
+            'plan_upgrade'       => "End-of-Cycle Upgrade to {$planName}",
+            default              => "Plan Conversion Pitch ({$planName})",
+        };
+        $guidance = match ($goal) {
+            'ftd_demo_nudge'     => "Zero-pressure invite to explore the free \$10,000 {$demoLabel} first. Do NOT push for a deposit yet.",
+            'ftd_demo_struggle'  => "They placed {$demoCnt} demo trades with mixed/negative results. Empathize and gently introduce {$planName} ({$planPerk}) so they do not have to guess trades manually.",
+            'ftd_demo_winner'    => "Congratulate them on +\$" . number_format($demoPnl, 2) . " simulated profit across {$demoCnt} demo trades and invite starting modestly with a real deposit + {$planName}.",
+            'ftd_direct_deposit', 'ftd_deposit' => "Friendly, non-pushy note introducing the easiest deposit method and {$planName} ({$planPerk}, min \${$minAmount}).",
+            'plan_topup'         => "Celebrate their active plan profit (+\$" . number_format($planProfit, 2) . " on \${$planFunded} funded) and note top-ups are allowed anytime and immediately scale daily targets.",
+            'plan_upgrade'       => "Celebrate cycle progress (+\$" . number_format($planProfit, 2) . ") and pitch rolling over + upgrading to {$planName} (gap \${$gap}).",
+            default              => ($gap <= 0
                 ? "Their wallet already holds enough (\${$p['wallet_balance']}) to activate {$planName} with zero extra deposit."
-                : "Mention they are only \${$gap} away from unlocking {$planName} (min \${$minAmount}).",
+                : "Mention they are only \${$gap} away from unlocking {$planName} (min \${$minAmount})."),
+        };
+
+        $rule = [
+            'name'               => $ruleName,
+            'description'        => "Tailored outreach ({$goal}) for {$planName}.",
+            'channel'            => $channel,
+            'ai_prompt_guidance' => $guidance,
         ];
         $snapshot = [
             'name'                 => trim(($u['fname'] ?? '') . ' ' . ($u['lname'] ?? '')) ?: ($u['email'] ?? 'Trader'),
             'email'                => $u['email'] ?? '',
+            'pitch_goal'           => $goal,
             'wallet_balance'       => $p['wallet_balance'],
             'net_deposits'         => $p['net_deposits'],
+            'demo_trades_count'    => $demoCnt,
+            'demo_wins_count'      => (int)($p['demo_wins_count'] ?? 0),
+            'demo_net_pnl'         => $demoPnl,
+            'active_plan_funded'   => $planFunded,
+            'active_plan_profit'   => $planProfit,
+            'active_plan_days_left'=> $p['active_plan_days_left'] ?? null,
             'target_plan'          => $planName,
             'target_plan_min'      => $minAmount,
             'funding_gap'          => $gap,
             'current_plan'         => $p['active_plan_slug'],
             'plan_status'          => $p['plan_status'],
+            'options_enabled'      => $optionsEnabled,
+            'cfds_enabled'         => $cfdsEnabled,
             'options_trades_count' => $p['options_trades_count'],
             'plans_page_visits_7d' => $p['plans_page_visits_7d'],
             'ai_summary'           => $p['ai_summary'],
@@ -400,16 +490,41 @@ class CrmAiService
         $greet = trim((string)($u['fname'] ?? '')) ?: 'there';
         $walletStr = number_format((float)$p['wallet_balance'], 2);
         $gapStr = number_format($gap, 2);
-        $msg = $gap <= 0
-            ? "Hi {$greet},\n\nGreat news — your current {$pName} wallet balance of \${$walletStr} already qualifies for our {$planName} Plan without making any additional deposit. Activating it gives you structured cycle benefits and full access to plan features.\n\nReply anytime if you'd like us to walk you through activating {$planName}!\n\nBest regards,\n{$pName} Support Team"
-            : "Hi {$greet},\n\nWe noticed your interest in upgrading on {$pName}. You're only \${$gapStr} away from qualifying for our {$planName} Plan (minimum \${$minAmount}, current wallet: \${$walletStr}). Let us know if you have any questions about funding or plan features!\n\nBest regards,\n{$pName} Support Team";
+        $demoPnlStr = number_format(abs($demoPnl), 2);
+        $profStr = number_format($planProfit, 2);
+
+        $bodyCore = match ($goal) {
+            'ftd_demo_nudge'     => "Welcome to {$pName}! No rush to fund your wallet right away — you have a free \$10,000 {$demoLabel} ready so you can practice at your own pace. Reply anytime if you'd like a quick walkthrough!",
+            'ftd_demo_struggle'  => "We noticed you've been practicing on our {$demoLabel} ({$demoCnt} trades). Manual trading takes time to master — whenever you're ready, our {$planName} Plan unlocks {$planPerk} so you don't have to guess every trade manually.",
+            'ftd_demo_winner'    => "Congrats on hitting +\$" . $demoPnlStr . " simulated profit across {$demoCnt} {$demoLabel} trades! Whenever you feel ready to transition from practice, starting modestly with a deposit and {$planName} lets you put that momentum to work.",
+            'ftd_direct_deposit', 'ftd_deposit' => "When you're ready to get started on {$pName}, our {$planName} Plan (min \$" . number_format($minAmount, 0) . ") gives you full access to {$planPerk}. Happy to help you pick the easiest deposit option anytime!",
+            'plan_topup'         => "Great momentum on your active {$pName} Plan" . ($planProfit > 0 ? " (+\${$profStr} profit so far)" : "") . "! Just a quick note: top-ups are allowed anytime during your active cycle and immediately scale up your daily targets without resetting your cycle.",
+            'plan_upgrade'       => "Your current {$pName} Plan cycle is wrapping up" . ($planProfit > 0 ? " with +\${$profStr} realized profit" : "") . ". You can roll your matured balance directly into our {$planName} Plan (funding gap: \${$gapStr}) to unlock higher tier benefits!",
+            default              => ($gap <= 0
+                ? "Great news — your current {$pName} wallet balance of \${$walletStr} already qualifies for our {$planName} Plan without making any additional deposit."
+                : "You're only \${$gapStr} away from qualifying for our {$planName} Plan (minimum \${$minAmount}, current wallet: \${$walletStr})."),
+        };
+
+        $msg = $channel === 'support_mail'
+            ? "Hi {$greet},\n\n{$bodyCore}\n\nBest regards,\n{$pName} Support Team"
+            : "Hi {$greet}, {$bodyCore}";
+
+        $subject = match ($goal) {
+            'ftd_demo_nudge'    => "Try Your Free \$10,000 {$demoLabel} on {$pName}",
+            'ftd_demo_struggle' => "An Easier Way to Trade Beyond Demo on {$pName}",
+            'ftd_demo_winner'   => "Great Momentum on Your {$demoLabel}, {$greet}!",
+            'plan_topup'        => "Scale Your Active {$pName} Plan Anytime",
+            'plan_upgrade'      => "Roll Over & Upgrade to {$planName} on {$pName}",
+            default             => "Unlock Your {$planName} Plan on {$pName}",
+        };
 
         return [
             'success'        => true,
             'fallback'       => true,
-            'subject'        => "Unlock Your {$planName} Plan on {$pName}",
+            'pitch_goal'     => $goal,
+            'subject'        => $subject,
             'message'        => $msg,
-            'recommendation' => $gap <= 0 ? "Ready to buy {$planName} with existing balance." : "Close to {$planName} (\${$gapStr} gap).",
+            'recommendation' => $guidance,
         ];
     }
 

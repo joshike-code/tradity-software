@@ -145,6 +145,13 @@ if ($method === 'POST') {
             }
             Crm360Controller::updateRule($input);
             break;
+        case 'update-strategy':
+            if (empty($permFlags['manage_crm'])) {
+                Response::error('Permission manage_crm required.', 403);
+                return;
+            }
+            Crm360Controller::updateStrategy($input);
+            break;
         case 'run-automations':
             if (empty($permFlags['manage_crm'])) {
                 Response::error('Permission manage_crm required.', 403);

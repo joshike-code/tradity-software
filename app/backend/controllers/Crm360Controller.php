@@ -61,11 +61,25 @@ class Crm360Controller
     {
         try {
             Response::success([
-                'rules' => CrmAutomationService::getRules(),
-                'logs'  => CrmAutomationService::getLogs(50),
+                'rules'                => CrmAutomationService::getRules(),
+                'logs'                 => CrmAutomationService::getLogs(50),
+                'acquisition_strategy' => CrmProfileService::getAcquisitionStrategy(),
+                'options_enabled'      => PlatformService::isOptionsEnabled(true),
+                'cfds_enabled'         => PlatformService::isCfdsEnabled(true),
             ]);
         } catch (\Throwable $e) {
             Response::error($e->getMessage(), 500);
+        }
+    }
+
+    public static function updateStrategy(array $input): void
+    {
+        try {
+            $strategy = (string)($input['strategy'] ?? '');
+            $saved = CrmProfileService::setAcquisitionStrategy($strategy);
+            Response::success(['acquisition_strategy' => $saved]);
+        } catch (\Throwable $e) {
+            Response::error($e->getMessage(), 400);
         }
     }
 
@@ -114,7 +128,8 @@ class Crm360Controller
             }
             $channel = (string)($input['channel'] ?? 'support_mail');
             $targetSlug = !empty($input['target_plan_slug']) ? (string)$input['target_plan_slug'] : null;
-            Response::success(CrmAiService::generateCustomPlanPitch($userId, $channel, $targetSlug));
+            $pitchGoal = (string)($input['pitch_goal'] ?? 'auto');
+            Response::success(CrmAiService::generateCustomPlanPitch($userId, $channel, $targetSlug, $pitchGoal));
         } catch (\Throwable $e) {
             Response::error($e->getMessage(), 400);
         }

@@ -145,16 +145,96 @@ class CrmAutomationService
         return $rows;
     }
 
-    public static function runScheduledPass(int $maxTriggers = 8): array
+    public const FTD_RULES = [
+        'new_user_try_demo',
+        'demo_trader_bridge_to_plan',
+        'demo_winner_ready_to_deposit',
+        'direct_unfunded_to_plan',
+        'kyc_done_no_deposit',
+        'deposit_abandonment',
+    ];
+
+    public const EXPANSION_RULES = [
+        'plan_expiring_or_expired',
+        'active_plan_midcycle_topup',
+    ];
+
+    public static function funnelGroupForRule(string $ruleKey): string
+    {
+        if (in_array($ruleKey, self::FTD_RULES, true)) {
+            return 'ftd';
+        }
+        if (in_array($ruleKey, self::EXPANSION_RULES, true)) {
+            return 'expansion';
+        }
+        if (in_array($ruleKey, ['idle_funds_plan_ready', 'near_plan_threshold', 'plan_page_high_intent', 'options_trader_no_plan', 'plan_bot_idle'], true)) {
+            return 'wallet_to_plan';
+        }
+        return 'retention';
+    }
+
+    public static function priorityForRule(string $ruleKey, array $cand): array
+    {
+        // Owner revenue hierarchy:
+        // Tier 1 (Highest): Unfunded FTD deposit conversion (demo-first or direct)
+        // Tier 2 (Co-Highest): Existing plan owner expansion (mid-cycle top-up + end-of-cycle upgrade)
+        // Tier 3: Wallet-funded users without a plan (they already deposited)
+        $netDep = (float)($cand['net_deposits'] ?? 0);
+        $base = match ($ruleKey) {
+            'plan_expiring_or_expired'     => ['high', 920],
+            'deposit_abandonment'          => ['high', 915],
+            'demo_winner_ready_to_deposit' => ['high', 910],
+            'demo_trader_bridge_to_plan'   => ['high', 900],
+            'active_plan_midcycle_topup'   => ['high', 895],
+            'kyc_done_no_deposit'          => ['high', 895],
+            'direct_unfunded_to_plan'      => ['high', 890],
+            'new_user_try_demo'            => ['medium', 865],
+            'vip_churn_or_dormant'         => [($netDep >= 1000 ? 'critical' : 'high'), ($netDep >= 1000 ? 935 : 860)],
+            'idle_funds_plan_ready'        => ['medium', 800],
+            'near_plan_threshold'          => ['medium', 775],
+            'plan_page_high_intent'        => ['medium', 760],
+            'options_trader_no_plan'       => ['medium', 745],
+            'plan_bot_idle'                => ['medium', 740],
+            'unverified_kyc_blocker'       => ['medium', 720],
+            default                        => ['medium', 680],
+        };
+        $boost = 0;
+        if (in_array($ruleKey, self::FTD_RULES, true)) {
+            $boost = min(30, (int)round(((int)($cand['deposit_readiness_score'] ?? 0)) / 3.5));
+        } elseif (in_array($ruleKey, self::EXPANSION_RULES, true)) {
+            $boost = min(30, (int)round(((int)($cand['expansion_readiness_score'] ?? 0)) / 3.5));
+        } else {
+            $boost = min(30, (int)round(((int)($cand['plan_readiness_score'] ?? 0)) / 3.5));
+        }
+        return ['priority' => $base[0], 'score' => $base[1] + $boost];
+    }
+
+    public static function runScheduledPass(int $maxTriggers = 10): array
     {
         $conn = Database::ensureConnection();
         CrmTrackingService::ensureTables($conn);
-        $maxTriggers = max(1, min(25, $maxTriggers));
+        $maxTriggers = max(1, min(30, $maxTriggers));
+
+        $strategy = CrmProfileService::getAcquisitionStrategy();
+        $optionsEnabled = PlatformService::isOptionsEnabled(true);
+        $cfdsEnabled = PlatformService::isCfdsEnabled(true);
 
         $rules = array_values(array_filter(self::getRules(), fn($r) => !empty($r['is_enabled'])));
         if (empty($rules)) {
             return ['ok' => true, 'triggered' => 0, 'reason' => 'no_enabled_rules'];
         }
+
+        // Sort rules by revenue priority: Tier 1 FTD -> Tier 2 Expansion -> Retention -> Tier 3 Wallet-to-Plan
+        usort($rules, function ($a, $b) {
+            $rank = fn($k) => match (self::funnelGroupForRule((string)$k)) {
+                'ftd'            => 1,
+                'expansion'      => 2,
+                'retention'      => 3,
+                'wallet_to_plan' => 4,
+                default          => 5,
+            };
+            return $rank($a['rule_key']) <=> $rank($b['rule_key']);
+        });
 
         // Pull active paid plans once
         $plans = CrmProfileService::getPaidPlansCatalog();
@@ -171,7 +251,7 @@ class CrmAutomationService
             if ($triggered >= $maxTriggers) {
                 break;
             }
-            $candidates = self::findCandidatesForRule($conn, $rule, $planMap, 3);
+            $candidates = self::findCandidatesForRule($conn, $rule, $planMap, 3, $strategy, $optionsEnabled, $cfdsEnabled);
             foreach ($candidates as $cand) {
                 if ($triggered >= $maxTriggers) {
                     break;
@@ -196,38 +276,39 @@ class CrmAutomationService
                     'auto_andy_nudge' => 'andy_chat',
                     'auto_email'      => 'support_mail',
                     'auto_in_app'     => 'in_app',
-                    default           => (in_array($rule['rule_key'], ['plan_bot_idle', 'unverified_kyc_blocker', 'deposit_abandonment'], true) ? 'andy_chat' : 'support_mail'),
+                    default           => (in_array($rule['rule_key'], ['plan_bot_idle', 'unverified_kyc_blocker', 'deposit_abandonment', 'new_user_try_demo', 'demo_trader_bridge_to_plan'], true) ? 'andy_chat' : 'support_mail'),
                 };
 
-                $draft = self::buildDraftForRule($rule, $cand, $recPlanName, $recPlanMin, $channel);
-                $isPlanRule = str_contains((string)$rule['rule_key'], 'plan') || $rule['rule_key'] === 'options_trader_no_plan';
+                $draft = self::buildDraftForRule($rule, $cand, $recPlanName, $recPlanMin, $channel, $strategy, $optionsEnabled, $cfdsEnabled);
+                $funnelGroup = self::funnelGroupForRule((string)$rule['rule_key']);
                 $sourceType = $rule['rule_key'] === 'vip_churn_or_dormant'
                     ? 'ai_risk_alert'
-                    : ($isPlanRule ? 'plan_opportunity' : 'ai_opportunity');
-                $priority = match ($rule['rule_key']) {
-                    'vip_churn_or_dormant'    => ((float)$cand['net_deposits'] >= 1000 ? 'critical' : 'high'),
-                    'idle_funds_plan_ready'   => 'high',
-                    'plan_expiring_or_expired'=> 'high',
-                    default                   => 'medium',
-                };
-                $pScore = match ($priority) {
-                    'critical' => 930,
-                    'high'     => 810,
-                    default    => 680,
-                } + min(50, (int)round(((int)$cand['plan_readiness_score']) / 2));
+                    : (in_array($funnelGroup, ['expansion', 'wallet_to_plan'], true) ? 'plan_opportunity' : 'ai_opportunity');
+                $prioInfo = self::priorityForRule((string)$rule['rule_key'], $cand);
+                $priority = $prioInfo['priority'];
+                $pScore = $prioInfo['score'];
 
                 $name = trim(($cand['fname'] ?? '') . ' ' . ($cand['lname'] ?? '')) ?: (string)$cand['email'];
+                $demoCnt = (int)($cand['demo_trades_count'] ?? 0);
+                $demoPnl = (float)($cand['demo_net_pnl'] ?? 0);
+                $planProfit = (float)($cand['active_plan_profit'] ?? 0);
                 $title = match ($rule['rule_key']) {
-                    'idle_funds_plan_ready'    => "Ready for {$recPlanName}: {$name} (\$" . number_format((float)$cand['wallet_balance'], 0) . " in wallet)",
-                    'near_plan_threshold'      => "\$" . number_format((float)$cand['plan_funding_gap'], 0) . " away from {$recPlanName}: {$name}",
-                    'plan_page_high_intent'    => "Hot Plan Browser: {$name} ({$cand['plans_page_visits_7d']}× views)",
-                    'options_trader_no_plan'   => "Options Trader (No Plan): {$name}",
-                    'plan_bot_idle'            => "Idle Plan Bot: {$name} ({$cand['active_plan_slug']})",
-                    'plan_expiring_or_expired' => "Plan Renewal Opportunity: {$name} ({$cand['plan_status']})",
-                    'deposit_abandonment'      => "Deposit Hesitation: {$name}",
-                    'unverified_kyc_blocker'   => "KYC Incomplete: {$name}",
-                    'vip_churn_or_dormant'     => "Retention Check: {$name} (\$" . number_format((float)$cand['net_deposits'], 0) . " LTV)",
-                    default                    => "{$rule['name']}: {$name}",
+                    'new_user_try_demo'            => "Invite to Demo: {$name} (Unfunded Signup)",
+                    'demo_trader_bridge_to_plan'   => "Demo → Plan Bridge: {$name} ({$demoCnt} demo trades)",
+                    'demo_winner_ready_to_deposit' => "Demo Winner Ready to Deposit: {$name} (+\$" . number_format($demoPnl, 0) . " demo)",
+                    'direct_unfunded_to_plan'      => "First Deposit Lead: {$name} (Direct-to-Plan)",
+                    'kyc_done_no_deposit'          => "KYC Done, Unfunded: {$name}",
+                    'active_plan_midcycle_topup'   => "Mid-Cycle Top-Up: {$name} (" . strtoupper((string)($cand['active_plan_slug'] ?? 'PLAN')) . ($planProfit > 0 ? ", +\$" . number_format($planProfit, 0) : "") . ")",
+                    'idle_funds_plan_ready'        => "Ready for {$recPlanName}: {$name} (\$" . number_format((float)$cand['wallet_balance'], 0) . " in wallet)",
+                    'near_plan_threshold'          => "\$" . number_format((float)$cand['plan_funding_gap'], 0) . " away from {$recPlanName}: {$name}",
+                    'plan_page_high_intent'        => "Hot Plan Browser: {$name} ({$cand['plans_page_visits_7d']}× views)",
+                    'options_trader_no_plan'       => "Options Trader (No Plan): {$name}",
+                    'plan_bot_idle'                => "Idle Plan Bot: {$name} ({$cand['active_plan_slug']})",
+                    'plan_expiring_or_expired'     => "Upgrade / Renew Plan: {$name} (" . strtoupper((string)($cand['active_plan_slug'] ?? 'PLAN')) . " → {$recPlanName})",
+                    'deposit_abandonment'          => "Deposit Hesitation: {$name}",
+                    'unverified_kyc_blocker'       => "KYC Incomplete: {$name}",
+                    'vip_churn_or_dormant'         => "Retention Check: {$name} (\$" . number_format((float)$cand['net_deposits'], 0) . " LTV)",
+                    default                        => "{$rule['name']}: {$name}",
                 };
 
                 $bucket = gmdate('Y_W');
@@ -267,10 +348,15 @@ class CrmAutomationService
                 }
 
                 $metaJson = json_encode([
-                    'rule_key'         => $rule['rule_key'],
-                    'recommended_plan' => $recPlanSlug,
-                    'wallet_balance'   => (float)$cand['wallet_balance'],
-                    'plan_funding_gap' => (float)$cand['plan_funding_gap'],
+                    'rule_key'          => $rule['rule_key'],
+                    'funnel_group'      => $funnelGroup,
+                    'strategy'          => $strategy,
+                    'recommended_plan'  => $recPlanSlug,
+                    'wallet_balance'    => (float)$cand['wallet_balance'],
+                    'plan_funding_gap'  => (float)$cand['plan_funding_gap'],
+                    'demo_trades_count' => $demoCnt,
+                    'demo_net_pnl'      => $demoPnl,
+                    'active_plan_profit'=> $planProfit,
                 ], JSON_UNESCAPED_SLASHES);
 
                 $ins = $conn->prepare(
@@ -332,32 +418,68 @@ class CrmAutomationService
         ];
     }
 
-    private static function findCandidatesForRule($conn, array $rule, array $planMap, int $limit = 3): array
-    {
+    public static function findCandidatesForRule(
+        $conn,
+        array $rule,
+        array $planMap,
+        int $limit = 3,
+        ?string $strategy = null,
+        ?bool $optionsEnabled = null,
+        ?bool $cfdsEnabled = null
+    ): array {
+        $strategy = $strategy ?: CrmProfileService::getAcquisitionStrategy();
+        $optionsEnabled = $optionsEnabled ?? PlatformService::isOptionsEnabled(true);
+        $cfdsEnabled = $cfdsEnabled ?? PlatformService::isCfdsEnabled(true);
         $minPaid = 200.0;
         if (!empty($planMap)) {
             $first = reset($planMap);
             $minPaid = max(1.0, (float)($first['min_amount'] ?? 200.0));
         }
 
-        $where = match ($rule['rule_key']) {
-            'idle_funds_plan_ready'    => "p.plan_status IN ('none','expired') AND p.wallet_balance >= {$minPaid}",
-            'near_plan_threshold'      => "p.plan_status IN ('none','expired') AND p.wallet_balance > 0 AND p.plan_funding_gap > 0 AND p.plan_funding_gap <= ({$minPaid} * 0.6)",
-            'plan_page_high_intent'    => "p.plan_status IN ('none','expired') AND p.plans_page_visits_7d >= 2",
-            'options_trader_no_plan'   => "p.plan_status IN ('none','expired') AND (p.options_trades_count >= 2 OR p.options_page_visits_7d >= 3)",
-            'plan_bot_idle'            => "p.plan_status = 'active' AND p.automation_status != 'running'",
-            'plan_expiring_or_expired' => "p.plan_status IN ('expiring_soon','expired')",
-            'deposit_abandonment'      => "p.deposit_page_visits_7d >= 2 AND p.pending_deposits_count = 0 AND p.ftd_completed = 0",
-            'unverified_kyc_blocker'   => "p.kyc_page_visits_7d >= 1 AND u.poi_status = 'unverified' AND u.poi_submitted_at IS NULL",
-            'vip_churn_or_dormant'     => "(p.lifecycle_stage IN ('dormant','at_risk') OR (p.ftd_completed = 1 AND p.last_seen_at IS NOT NULL AND p.last_seen_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 14 DAY)))",
-            default                    => "1 = 0",
+        $rk = (string)($rule['rule_key'] ?? '');
+        // Strategy-gated rules
+        if (in_array($rk, ['new_user_try_demo', 'demo_trader_bridge_to_plan', 'demo_winner_ready_to_deposit'], true) && $strategy !== 'demo_first') {
+            return [];
+        }
+        if ($rk === 'new_user_try_demo' && !$optionsEnabled && !$cfdsEnabled) {
+            return [];
+        }
+        if ($rk === 'direct_unfunded_to_plan' && $strategy !== 'direct_plan') {
+            return [];
+        }
+
+        $where = match ($rk) {
+            'new_user_try_demo'            => "p.ftd_completed = 0 AND p.wallet_balance <= 0 AND p.pending_deposits_count = 0 AND p.demo_trades_count = 0 AND u.date_registered <= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 6 HOUR) AND u.date_registered >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 168 HOUR)",
+            'demo_trader_bridge_to_plan'   => "p.ftd_completed = 0 AND p.wallet_balance <= 0 AND p.demo_trades_count >= 2 AND (p.demo_net_pnl <= 0 OR ((p.demo_wins_count * 100.0) / GREATEST(p.demo_trades_count, 1)) < 55)",
+            'demo_winner_ready_to_deposit' => "p.ftd_completed = 0 AND p.wallet_balance <= 0 AND p.demo_trades_count >= 3 AND p.demo_net_pnl > 0",
+            'direct_unfunded_to_plan'      => "p.ftd_completed = 0 AND p.wallet_balance <= 0 AND p.pending_deposits_count = 0 AND u.date_registered <= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 12 HOUR)",
+            'kyc_done_no_deposit'          => "p.ftd_completed = 0 AND p.wallet_balance <= 0 AND p.pending_deposits_count = 0 AND (u.basic_kyc_completed = 1 OR u.poi_status = 'verified')",
+            'active_plan_midcycle_topup'   => "p.plan_status = 'active' AND p.active_plan_slug IN ('basic','premium') AND (p.active_plan_profit > 0 OR COALESCE(p.active_plan_days_left, 0) >= 5)",
+            'idle_funds_plan_ready'        => "p.plan_status IN ('none','expired') AND p.wallet_balance >= {$minPaid}",
+            'near_plan_threshold'          => "p.plan_status IN ('none','expired') AND p.wallet_balance > 0 AND p.plan_funding_gap > 0 AND p.plan_funding_gap <= ({$minPaid} * 0.6)",
+            'plan_page_high_intent'        => "p.plan_status IN ('none','expired') AND p.plans_page_visits_7d >= 2",
+            'options_trader_no_plan'       => $optionsEnabled ? "p.plan_status IN ('none','expired') AND (p.options_trades_count >= 2 OR p.options_page_visits_7d >= 3)" : "1 = 0",
+            'plan_bot_idle'                => $optionsEnabled ? "p.plan_status = 'active' AND p.automation_status != 'running'" : "1 = 0",
+            'plan_expiring_or_expired'     => "p.plan_status IN ('expiring_soon','expired')",
+            'deposit_abandonment'          => "p.deposit_page_visits_7d >= 2 AND p.pending_deposits_count = 0 AND p.ftd_completed = 0",
+            'unverified_kyc_blocker'       => "p.kyc_page_visits_7d >= 1 AND u.poi_status = 'unverified' AND u.poi_submitted_at IS NULL",
+            'vip_churn_or_dormant'         => "(p.lifecycle_stage IN ('dormant','at_risk') OR (p.ftd_completed = 1 AND p.last_seen_at IS NOT NULL AND p.last_seen_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 14 DAY)))",
+            default                        => "1 = 0",
         };
 
-        $sql = "SELECT p.*, u.fname, u.lname, u.email
+        $orderSql = match (self::funnelGroupForRule($rk)) {
+            'ftd'       => 'p.deposit_readiness_score DESC, p.demo_trades_count DESC, p.last_seen_at DESC',
+            'expansion' => 'p.expansion_readiness_score DESC, p.active_plan_profit DESC, p.last_seen_at DESC',
+            default     => 'p.plan_readiness_score DESC, p.net_deposits DESC, p.last_seen_at DESC',
+        };
+
+        $sql = "SELECT p.*, u.fname, u.lname, u.email, u.basic_kyc_completed, u.poi_status, u.date_registered
                 FROM crm_client_profiles p
                 INNER JOIN users u ON u.id = p.user_id
-                WHERE u.role = 'user' AND ({$where})
-                ORDER BY p.plan_readiness_score DESC, p.net_deposits DESC, p.last_seen_at DESC
+                WHERE u.role = 'user'
+                  AND COALESCE(u.excluded_from_system, 0) = 0
+                  AND ({$where})
+                ORDER BY {$orderSql}
                 LIMIT {$limit}";
         $res = $conn->query($sql);
         $rows = [];
@@ -383,8 +505,19 @@ class CrmAutomationService
         return $found;
     }
 
-    private static function buildDraftForRule(array $rule, array $cand, string $planName, float $planMin, string $channel): array
-    {
+    private static function buildDraftForRule(
+        array $rule,
+        array $cand,
+        string $planName,
+        float $planMin,
+        string $channel,
+        ?string $strategy = null,
+        ?bool $optionsEnabled = null,
+        ?bool $cfdsEnabled = null
+    ): array {
+        $strategy = $strategy ?: CrmProfileService::getAcquisitionStrategy();
+        $optionsEnabled = $optionsEnabled ?? PlatformService::isOptionsEnabled(true);
+        $cfdsEnabled = $cfdsEnabled ?? PlatformService::isCfdsEnabled(true);
         $ruleWithChan = array_merge($rule, ['channel' => $channel]);
         $snapshot = [
             'name'                   => trim(($cand['fname'] ?? '') . ' ' . ($cand['lname'] ?? '')) ?: 'Trader',
@@ -395,7 +528,17 @@ class CrmAutomationService
             'plan_min_amount'        => $planMin,
             'plan_funding_gap'       => (float)$cand['plan_funding_gap'],
             'active_plan_slug'       => $cand['active_plan_slug'],
+            'active_plan_funded'     => (float)($cand['active_plan_funded'] ?? 0),
+            'active_plan_profit'     => (float)($cand['active_plan_profit'] ?? 0),
+            'active_plan_days_left'  => $cand['active_plan_days_left'] ?? null,
             'plan_status'            => $cand['plan_status'],
+            'demo_trades_count'      => (int)($cand['demo_trades_count'] ?? 0),
+            'demo_wins_count'        => (int)($cand['demo_wins_count'] ?? 0),
+            'demo_net_pnl'           => (float)($cand['demo_net_pnl'] ?? 0),
+            'conversion_track'       => (string)($cand['conversion_track'] ?? 'ftd_demo_nudge'),
+            'acquisition_strategy'   => $strategy,
+            'options_enabled'        => $optionsEnabled,
+            'cfds_enabled'           => $cfdsEnabled,
             'plans_page_visits_7d'   => (int)$cand['plans_page_visits_7d'],
             'deposit_page_visits_7d' => (int)$cand['deposit_page_visits_7d'],
             'options_trades_count'   => (int)$cand['options_trades_count'],
@@ -409,13 +552,31 @@ class CrmAutomationService
         $greet = trim((string)($cand['fname'] ?? '')) ?: 'there';
         $walletStr = number_format((float)$cand['wallet_balance'], 2);
         $gapStr = number_format((float)$cand['plan_funding_gap'], 2);
+        $demoCnt = (int)($cand['demo_trades_count'] ?? 0);
+        $demoPnlStr = number_format(abs((float)($cand['demo_net_pnl'] ?? 0)), 2);
+        $fundedStr = number_format((float)($cand['active_plan_funded'] ?? 0), 2);
+        $profitStr = number_format((float)($cand['active_plan_profit'] ?? 0), 2);
+
+        $demoLabel = ($optionsEnabled && $cfdsEnabled)
+            ? 'Options Demo or CFDs Demo'
+            : ($optionsEnabled ? 'Options Demo' : ($cfdsEnabled ? 'CFDs Demo' : 'Demo account'));
+        $planPerk = ($optionsEnabled && $cfdsEnabled)
+            ? 'AI-assisted Options Automation plus tighter CFDs spreads and higher leverage'
+            : ($optionsEnabled ? 'hands-off Options AI Automation with structured daily cycles' : ($cfdsEnabled ? 'tighter CFDs spreads and higher leverage' : 'managed plan benefits'));
 
         $msg = match ($rule['rule_key']) {
-            'idle_funds_plan_ready'    => "Hi {$greet}, your {$pName} wallet balance (\${$walletStr}) already qualifies for our {$planName} Plan—no extra deposit required. Reply if you'd like help activating it!",
-            'near_plan_threshold'      => "Hi {$greet}, you're just \${$gapStr} away from qualifying for our {$planName} Plan on {$pName} (current balance: \${$walletStr}). Let us know if you need help topping up!",
-            'plan_bot_idle'            => "Hi {$greet}, we noticed your active plan's Options Automation Bot isn't running yet. Switch to your Plan account (PLN...) in /automate or reply here and we'll help you get started!",
-            'plan_expiring_or_expired' => "Hi {$greet}, your {$pName} Plan cycle is ending soon or has ended. Reply anytime if you'd like to renew or upgrade smoothly!",
-            default                    => "Hi {$greet}, just checking in from {$pName} Support! Let us know if we can help with your account, funding, verification, or choosing the right plan.",
+            'new_user_try_demo'            => "Hi {$greet}, welcome to {$pName}! No rush to deposit — you have a free \$10,000 Demo ready to test the {$demoLabel} at your own pace. Reply anytime if you'd like a quick walkthrough!",
+            'demo_trader_bridge_to_plan'   => "Hi {$greet}, I noticed you've placed {$demoCnt} practice trade(s) on your {$demoLabel}. Manual trading takes time to master — whenever you're ready, our entry {$planName} Plan unlocks {$planPerk} so you don't have to guess every move manually. Happy to answer any questions!",
+            'demo_winner_ready_to_deposit' => "Hi {$greet}, congrats on reaching +\$" . $demoPnlStr . " simulated profit across {$demoCnt} trades on your {$demoLabel}! Whenever you feel ready to transition from practice, starting small with a deposit and our {$planName} Plan lets you put that momentum to work.",
+            'direct_unfunded_to_plan'      => "Hi {$greet}, welcome to {$pName}! When you're ready to get started, our {$planName} Plan (min \$" . number_format($planMin, 0) . ") gives you access to {$planPerk}. Let us know if you'd like help picking the easiest deposit method!",
+            'kyc_done_no_deposit'          => "Hi {$greet}, thanks for completing your verification on {$pName}! Your account is all set — whether you want to warm up on our {$demoLabel} or make your first deposit toward the {$planName} Plan, reply anytime and we'll help.",
+            'deposit_abandonment'          => "Hi {$greet}, we noticed you checked out our Deposit page recently. If you had any question about crypto networks, bank transfer, or payment options on {$pName}, just reply here — happy to help!",
+            'active_plan_midcycle_topup'   => "Hi {$greet}, great progress on your current {$pName} Plan" . ((float)($cand['active_plan_profit'] ?? 0) > 0 ? " (+\${$profitStr} cycle profit on \${$fundedStr} funded)" : "") . "! Just a quick tip: you can top up anytime during your active cycle and daily targets automatically scale up without resetting your timer.",
+            'idle_funds_plan_ready'        => "Hi {$greet}, your {$pName} wallet balance (\${$walletStr}) already qualifies for our {$planName} Plan—no extra deposit required. Reply if you'd like help activating it!",
+            'near_plan_threshold'          => "Hi {$greet}, you're just \${$gapStr} away from qualifying for our {$planName} Plan on {$pName} (current balance: \${$walletStr}). Let us know if you need help topping up!",
+            'plan_bot_idle'                => "Hi {$greet}, we noticed your active plan's Options Automation Bot isn't running yet. Switch to your Plan account (PLN...) in /automate or reply here and we'll help you get started!",
+            'plan_expiring_or_expired'     => "Hi {$greet}, your {$pName} Plan cycle is ending soon or has ended" . ((float)($cand['active_plan_profit'] ?? 0) > 0 ? " (with +\${$profitStr} cycle profit)" : "") . ". You can roll over smoothly or upgrade to {$planName} — reply anytime and we'll walk you through it!",
+            default                        => "Hi {$greet}, just checking in from {$pName} Support! Let us know if we can help with your account, funding, verification, or choosing the right plan.",
         };
 
         return [
