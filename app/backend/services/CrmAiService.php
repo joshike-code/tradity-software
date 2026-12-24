@@ -185,7 +185,8 @@ class CrmAiService
         $name = trim(($u['fname'] ?? '') . ' ' . ($u['lname'] ?? '')) ?: ($u['email'] ?? 'Client');
         $wallet = number_format((float)$p['wallet_balance'], 2);
         $net = number_format((float)$p['net_deposits'], 2);
-        $recPlan = $p['recommended_plan_slug'] ? ucfirst((string)$p['recommended_plan_slug']) : 'a paid Plan';
+        $rawRecSlug = strtolower(trim((string)($p['recommended_plan_slug'] ?? '')));
+        $recPlan = ($rawRecSlug !== '' && $rawRecSlug !== 'free') ? ucfirst($rawRecSlug) : 'Basic';
         $gap = (float)$p['plan_funding_gap'];
 
         $insights = [];
@@ -405,11 +406,17 @@ class CrmAiService
         $data = CrmProfileService::getClient360($userId);
         $p = $data['profile'];
         $u = $data['user'];
-        $planSlug = $targetPlanSlug ?: ($p['recommended_plan_slug'] ?: 'basic');
-        $planName = ucfirst((string)$planSlug);
+        $catalog = array_values(array_filter(
+            $data['plans_catalog'] ?? [],
+            fn($pl) => strtolower(trim((string)($pl['slug'] ?? ''))) !== 'free'
+        ));
+        $defaultSlug = !empty($catalog) ? strtolower((string)$catalog[0]['slug']) : 'basic';
+        $reqSlug = strtolower(trim((string)($targetPlanSlug ?: ($p['recommended_plan_slug'] ?? ''))));
+        $planSlug = ($reqSlug !== '' && $reqSlug !== 'free') ? $reqSlug : $defaultSlug;
+        $planName = ucfirst($planSlug);
         $minAmount = 0.0;
-        foreach ($data['plans_catalog'] as $pl) {
-            if (strtolower((string)$pl['slug']) === strtolower((string)$planSlug)) {
+        foreach ($catalog as $pl) {
+            if (strtolower((string)$pl['slug']) === $planSlug) {
                 $planName = (string)$pl['name'];
                 $minAmount = (float)$pl['min_amount'];
                 break;

@@ -32,8 +32,17 @@ class CrmProfileService
     {
         try {
             $plans = PlanService::getAllPlans(true);
-            $paid = array_values(array_filter($plans, fn($p) => !empty($p['is_active']) && (float)($p['min_amount'] ?? 0) > 0));
-            usort($paid, fn($a, $b) => (float)$a['min_amount'] <=> (float)$b['min_amount']);
+            // 'free' (nominal $1 DB value) is the default unpurchased tier on signup, NOT a purchasable plan.
+            $paid = array_values(array_filter(
+                $plans,
+                fn($p) => !empty($p['is_active'])
+                    && strtolower(trim((string)($p['slug'] ?? ''))) !== 'free'
+                    && (float)($p['min_amount'] ?? 0) > 0
+            ));
+            usort($paid, function ($a, $b) {
+                $cmp = (float)$a['min_amount'] <=> (float)$b['min_amount'];
+                return $cmp !== 0 ? $cmp : ((int)($a['sort_order'] ?? 0) <=> (int)($b['sort_order'] ?? 0));
+            });
             return $paid;
         } catch (\Throwable $e) {
             return [];
@@ -645,7 +654,9 @@ class CrmProfileService
             'active_plan_slug'           => $row['active_plan_slug'],
             'plan_status'                => (string)$row['plan_status'],
             'plan_expires_at'            => $row['plan_expires_at'],
-            'recommended_plan_slug'      => $row['recommended_plan_slug'],
+            'recommended_plan_slug'      => (strtolower(trim((string)($row['recommended_plan_slug'] ?? ''))) === 'free')
+                ? 'basic'
+                : $row['recommended_plan_slug'],
             'plan_funding_gap'           => round((float)$row['plan_funding_gap'], 2),
             'plan_readiness_score'       => (int)$row['plan_readiness_score'],
             'total_page_views_30d'       => (int)$row['total_page_views_30d'],

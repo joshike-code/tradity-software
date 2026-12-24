@@ -359,6 +359,9 @@ class CrmFeedService
             );
             if ($prRes) {
                 while ($pr = $prRes->fetch_assoc()) {
+                    if (strtolower(trim((string)($pr['recommended_plan_slug'] ?? ''))) === 'free') {
+                        $pr['recommended_plan_slug'] = 'basic';
+                    }
                     $profilesMap[(int)$pr['user_id']] = $pr;
                 }
             }

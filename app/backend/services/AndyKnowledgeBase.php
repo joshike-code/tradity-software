@@ -110,13 +110,13 @@ class AndyKnowledgeBase {
         }
 
         if ($optionsEnabled && $cfdsEnabled) {
-            $features[] = "  {$idx}. Trading Plans (Free, Basic, Premium, VIP): Paid plans unlock higher maximum leverage and tighter spreads automatically inside the user's Real CFDs account (no plan account switch needed), AND unlock AI Options Automation on a dedicated Plan Account (`PLN...`).";
+            $features[] = "  {$idx}. Trading Plans (Basic, Premium, VIP; Free is the default unpurchased tier on signup): Paid plans start from Basic and unlock higher maximum leverage and tighter spreads automatically inside the user's Real CFDs account (no plan account switch needed), AND unlock AI Options Automation on a dedicated Plan Account (`PLN...`).";
         } elseif ($cfdsEnabled) {
-            $features[] = "  {$idx}. Trading Plans (Free, Basic, Premium, VIP): Paid plans grant higher maximum leverage limits and tighter minimum spreads automatically on the user's Real CFDs account without needing to switch accounts.";
+            $features[] = "  {$idx}. Trading Plans (Basic, Premium, VIP; Free is the default unpurchased tier on signup): Paid plans start from Basic and grant higher maximum leverage limits and tighter minimum spreads automatically on the user's Real CFDs account without needing to switch accounts.";
         } elseif ($optionsEnabled) {
-            $features[] = "  {$idx}. Automated Trading Plans: Free (manual only), Basic (\$200 min, bot cap \$100), Premium (\$3,000 min, bot cap \$1,000), VIP (\$10,000 min, bot cap \$5,000), 30-day cycles with AI volatility automation on Options.";
+            $features[] = "  {$idx}. Automated Trading Plans: Every user starts on the default Free tier (no purchase required, manual only). Paid plans start from Basic (\$200 min, bot cap \$100), Premium (\$3,000 min, bot cap \$1,000), and VIP (\$10,000 min, bot cap \$5,000) with AI volatility automation on Options.";
         } else {
-            $features[] = "  {$idx}. Account Plans (Free, Basic, Premium, VIP): Tiered membership levels managed from the Portfolio and Wallet hub.";
+            $features[] = "  {$idx}. Account Plans (Basic, Premium, VIP; Free is the default unpurchased tier on signup): Tiered paid membership levels managed from the Portfolio and Wallet hub.";
         }
 
         $featuresBlock = implode("\n", $features);
@@ -153,9 +153,13 @@ KNOWLEDGE;
         $planSummaryLines = [];
         if (!empty($plansFromDb)) {
             foreach ($plansFromDb as $pl) {
+                $slugLower = strtolower(trim((string)($pl['slug'] ?? '')));
+                $isFreeTier = ($slugLower === 'free');
                 $min = number_format((float)($pl['min_amount'] ?? 0), 0);
                 $days = (int)($pl['duration_days'] ?? 30);
-                $parts = ["Min \${$min}", ($days > 0 ? "{$days} days" : "No expiry")];
+                $parts = $isFreeTier
+                    ? ["Included automatically at registration — NOT a purchasable plan (means no paid plan purchased yet)", "No expiry"]
+                    : ["Min \${$min}", ($days > 0 ? "{$days} days" : "No expiry")];
                 if ($cfdsEnabled) {
                     $maxLev = (int)($pl['max_leverage'] ?? 100);
                     $minSpread = rtrim(rtrim(number_format((float)($pl['min_spread'] ?? 0), 2, '.', ''), '0'), '.');
@@ -178,22 +182,22 @@ KNOWLEDGE;
         if (empty($planSummaryLines)) {
             $fallbackLines = [];
             if ($cfdsEnabled && $optionsEnabled) {
-                $fallbackLines[] = "  * Free (`free-plan`): Min \$1, Max CFDs Leverage 1:100, Min Spread 2.5 pips, Options Manual Only";
+                $fallbackLines[] = "  * Free (`free-plan` — Default tier on registration, NOT purchasable): No purchase required, Max CFDs Leverage 1:100, Min Spread 2.5 pips, Options Manual Only";
                 $fallbackLines[] = "  * Basic (`basic-plan`): Min \$200, 30 days, Max CFDs Leverage 1:500, Min Spread 0 pips, Options Auto Bot (\$100 max stake)";
                 $fallbackLines[] = "  * Premium (`premium-plan`): Min \$3,000, 30 days, Max CFDs Leverage 1:800, Min Spread 0 pips, Options Auto Bot (\$1,000 max stake)";
                 $fallbackLines[] = "  * VIP (`vip-plan`): Min \$10,000, 30 days, Max CFDs Leverage 1:1000, Min Spread 0 pips, Options Auto Bot (\$5,000 max stake)";
             } elseif ($cfdsEnabled) {
-                $fallbackLines[] = "  * Free (`free-plan`): Min \$1, Max CFDs Leverage 1:100, Min Spread 2.5 pips";
+                $fallbackLines[] = "  * Free (`free-plan` — Default tier on registration, NOT purchasable): No purchase required, Max CFDs Leverage 1:100, Min Spread 2.5 pips";
                 $fallbackLines[] = "  * Basic (`basic-plan`): Min \$200, 30 days, Max CFDs Leverage 1:500, Min Spread 0 pips";
                 $fallbackLines[] = "  * Premium (`premium-plan`): Min \$3,000, 30 days, Max CFDs Leverage 1:800, Min Spread 0 pips";
                 $fallbackLines[] = "  * VIP (`vip-plan`): Min \$10,000, 30 days, Max CFDs Leverage 1:1000, Min Spread 0 pips";
             } elseif ($optionsEnabled) {
-                $fallbackLines[] = "  * Free (`free-plan`): Manual only (\$1 min)";
+                $fallbackLines[] = "  * Free (`free-plan` — Default tier on registration, NOT purchasable): No purchase required, Manual only";
                 $fallbackLines[] = "  * Basic (`basic-plan`): \$200 min, \$100 bot max stake, 30 days";
                 $fallbackLines[] = "  * Premium (`premium-plan`): \$3,000 min, \$1,000 bot max stake, 30 days";
                 $fallbackLines[] = "  * VIP (`vip-plan`): \$10,000 min, \$5,000 bot max stake, 30 days";
             } else {
-                $fallbackLines[] = "  * Free (`free-plan`): Min \$1";
+                $fallbackLines[] = "  * Free (`free-plan` — Default tier on registration, NOT purchasable): No purchase required";
                 $fallbackLines[] = "  * Basic (`basic-plan`): Min \$200, 30 days";
                 $fallbackLines[] = "  * Premium (`premium-plan`): Min \$3,000, 30 days";
                 $fallbackLines[] = "  * VIP (`vip-plan`): Min \$10,000, 30 days";
@@ -601,9 +605,9 @@ KNOWLEDGE;
                     $maxLev = (int)($limits['max_leverage'] ?? 100);
                     $minSpread = number_format((float)($limits['min_spread'] ?? 2.5), 2);
                     $items[] = [
-                        'label'  => 'Current Free Plan CFDs Limits',
+                        'label'  => 'Current Default Free Tier CFDs Limits (No Plan Purchased)',
                         'status' => 'warn',
-                        'detail' => "Max 1:{$maxLev} leverage · Min {$minSpread} pips spread (upgrade plan to boost Real CFDs)",
+                        'detail' => "Max 1:{$maxLev} leverage · Min {$minSpread} pips spread (upgrade starting from Basic to boost Real CFDs)",
                         'route'  => 'basic-plan',
                     ];
                 }

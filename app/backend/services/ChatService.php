@@ -2080,8 +2080,21 @@ class ChatService {
                 ? "slug, name, min_amount, duration_days, daily_profit_min, daily_profit_max, ai_auto_trading, max_leverage, min_spread"
                 : "slug, name, min_amount, duration_days, max_leverage, min_spread";
             $catRes = @$conn->query("SELECT {$planCols} FROM plans WHERE is_active = 1 ORDER BY sort_order ASC");
+            $entryPaidSlug = 'basic';
             if ($catRes) {
+                $firstPaidFound = false;
                 while ($catRow = $catRes->fetch_assoc()) {
+                    $slugLower = strtolower(trim((string)($catRow['slug'] ?? '')));
+                    $isFreeTier = ($slugLower === 'free');
+                    $catRow['is_default_free'] = $isFreeTier;
+                    $catRow['is_purchasable'] = !$isFreeTier;
+                    if ($isFreeTier) {
+                        $catRow['purchase_required'] = false;
+                        $catRow['note'] = 'Default tier on registration (not purchasable; nominal DB value is not a purchase price).';
+                    } elseif (!$firstPaidFound) {
+                        $entryPaidSlug = $slugLower;
+                        $firstPaidFound = true;
+                    }
                     $context['plans'][] = $catRow;
                 }
             }
@@ -2090,7 +2103,8 @@ class ChatService {
             $crmRes = @$conn->query("SELECT ai_summary, recommended_plan_slug, plan_funding_gap, plan_readiness_score, lifecycle_stage FROM crm_client_profiles WHERE user_id = {$userId} LIMIT 1");
             if ($crmRes && ($crmRow = $crmRes->fetch_assoc())) {
                 $context['crm_ai_summary'] = (string)($crmRow['ai_summary'] ?? '');
-                $context['recommended_plan_slug'] = $crmRow['recommended_plan_slug'];
+                $recSlug = strtolower(trim((string)($crmRow['recommended_plan_slug'] ?? '')));
+                $context['recommended_plan_slug'] = ($recSlug === '' || $recSlug === 'free') ? $entryPaidSlug : $recSlug;
                 $context['plan_funding_gap'] = round((float)($crmRow['plan_funding_gap'] ?? 0), 2);
                 $context['plan_readiness_score'] = (int)($crmRow['plan_readiness_score'] ?? 0);
                 $context['lifecycle_stage'] = (string)($crmRow['lifecycle_stage'] ?? '');

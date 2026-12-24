@@ -1066,11 +1066,21 @@ MSG;
                 ];
             }
 
+            $basicMin = 200; $premiumMin = 3000; $vipMin = 10000;
+            foreach (($userContext['plans'] ?? []) as $plRow) {
+                $sl = strtolower(trim((string)($plRow['slug'] ?? '')));
+                if ($sl === 'basic' && (float)($plRow['min_amount'] ?? 0) > 0) $basicMin = (float)$plRow['min_amount'];
+                elseif ($sl === 'premium' && (float)($plRow['min_amount'] ?? 0) > 0) $premiumMin = (float)$plRow['min_amount'];
+                elseif ($sl === 'vip' && (float)($plRow['min_amount'] ?? 0) > 0) $vipMin = (float)$plRow['min_amount'];
+            }
+            $bStr = '$' . number_format($basicMin, 0);
+            $pStr = '$' . number_format($premiumMin, 0);
+            $vStr = '$' . number_format($vipMin, 0);
             $planDesc = $optionsEnabled && $cfdsEnabled
-                ? "We offer **Free** (manual only), **Basic** (\$200 min), **Premium** (\$3,000 min), and **VIP** (\$10,000 min). Paid plans unlock **Options Automation** (via the PLN Plan account) AND **automatically boost max leverage & lower spreads directly inside your Real CFDs account** (no plan account switch needed for CFDs)."
+                ? "Every account starts on the default **Free** tier automatically upon registration (no purchase needed). Our paid plans start from **Basic** ({$bStr} min), **Premium** ({$pStr} min), and **VIP** ({$vStr} min), unlocking **Options Automation** (via the PLN Plan account) AND **automatically boosting max leverage & lowering spreads directly inside your Real CFDs account** (no plan account switch needed for CFDs)."
                 : ($cfdsEnabled
-                    ? "We offer **Free**, **Basic** (\$200 min), **Premium** (\$3,000 min), and **VIP** (\$10,000 min) plans. Purchasing a plan **automatically applies higher max leverage and tighter minimum spreads directly on your Real CFDs account** (no switching to a separate plan account needed)."
-                    : "We offer **Free** (manual trading only), **Basic** (\$200 min, \$100 bot stake cap), **Premium** (\$3,000 min, \$1,000 cap, Auto risk thresholds), and **VIP** (\$10,000 min, \$5,000 cap).");
+                    ? "Every account starts on the default **Free** tier automatically upon registration (no purchase needed). Our paid plans start from **Basic** ({$bStr} min), **Premium** ({$pStr} min), and **VIP** ({$vStr} min), **automatically applying higher max leverage and tighter minimum spreads directly on your Real CFDs account**."
+                    : "Every account starts on the default **Free** tier automatically upon registration (no purchase needed, manual only). Our paid plans start from **Basic** ({$bStr} min, \$100 bot stake cap), **Premium** ({$pStr} min, \$1,000 cap, Auto risk thresholds), and **VIP** ({$vStr} min, \$5,000 cap).");
 
             return [
                 'success'         => true,
@@ -1581,7 +1591,7 @@ MSG;
         $platformName = trim($platformName) !== '' ? trim($platformName) : self::resolvePlatformName();
         $plansSummary = [];
         foreach ($plans as $p) {
-            if (empty($p['is_active'])) {
+            if (empty($p['is_active']) || strtolower(trim((string)($p['slug'] ?? ''))) === 'free') {
                 continue;
             }
             $plansSummary[] = ($p['name'] ?? $p['slug'] ?? '') . ' (slug:' . ($p['slug'] ?? '') . ', min:$' . number_format((float)($p['min_amount'] ?? 0), 0) . ', ' . (int)($p['duration_days'] ?? 30) . 'd'
@@ -1606,13 +1616,15 @@ MSG;
             . "  #1 HIGHEST — First-Time Deposit (FTD) Conversion (unfunded users with 0 deposits & \$0 wallet): {$strategyNote}\n"
             . "  #2 CO-HIGHEST — Existing Plan Owner Expansion (mid-cycle top-ups scale daily targets immediately; end-of-cycle upgrades roll matured funds + top-up into the next tier).\n"
             . "  #3 — Wallet-Funded Users Without a Plan (already deposited; convert idle wallet cash into a Plan).\n"
+            . "NOTE: Free is the default unpurchased tier every user starts on at registration (its nominal \$1 DB value is NOT a purchasable plan). Paid plan conversion always starts from Basic (Basic -> Premium -> VIP).\n"
             . "Available Plans: {$planListStr}.\n\n"
             . "Analyze this client's COMPLETE 360° profile (wallet, deposits, withdrawals, demo trades & PnL, active plan profit & days left, trades, page visits, friction signals, live chats, support emails, admin notes) and produce an actionable dossier.\n\n"
             . "STRICT RULES:\n"
             . "1. Base every claim STRICTLY on the JSON snapshot provided. NEVER fabricate balances, trades, demo PnL, approvals, or complaints.\n"
             . "2. Keep recommendations warm, trustworthy, and NEVER pushy or guaranteeing profits.\n"
-            . "3. Connect dots across channels (e.g., demo trading performance + email + visited pages + wallet balance vs. plan min_amount + plan cycle profit).\n"
-            . "4. Do NOT mention CFDs if CFDs is disabled, and do NOT mention Options if Options is disabled.\n\n"
+            . "3. Every user starts on the default Free tier upon registration (its nominal \$1 DB value is NOT a purchasable plan — Free means NO plan purchased yet). Paid plans start from Basic. NEVER recommend, pitch, or compute a funding gap for Free.\n"
+            . "4. Connect dots across channels (e.g., demo trading performance + email + visited pages + wallet balance vs. plan min_amount + plan cycle profit).\n"
+            . "5. Do NOT mention CFDs if CFDs is disabled, and do NOT mention Options if Options is disabled.\n\n"
             . "Respond strictly in valid JSON:\n"
             . "{\n"
             . "  \"ai_summary\": \"Crisp 2-3 sentence executive summary of who this client is, what they want right now, and any blocker.\",\n"
@@ -1753,6 +1765,7 @@ MSG;
             . "RULES:\n"
             . "- Use only verified facts from the client snapshot (name, balance, demo trades/wins/PnL, active plan funded/profit/days left, recommended plan, funding gap, visited pages).\n"
             . "- Respect enabled modules: if options_enabled is false, NEVER mention Options or Automation. If cfds_enabled is false, NEVER mention CFDs or leverage/spreads.\n"
+            . "- NEVER pitch or ask a client to buy or activate the Free plan (every registered user already starts on Free by default; paid plans start from Basic).\n"
             . "- Never guarantee profits, never invent balances or bonuses, never sound pushy or spammy.\n"
             . "- For 'andy_chat' or 'in_app', keep the message warm and concise (2-4 short sentences, no email subject needed).\n"
             . "- For 'support_mail', write a polished short email signed off as \"{$platformName} Support Team\".\n\n"
@@ -1795,7 +1808,7 @@ MSG;
     public static function parseCrmNaturalQuery(string $query, array $plans = [], string $platformName = ''): array
     {
         $platformName = trim($platformName) !== '' ? trim($platformName) : self::resolvePlatformName();
-        $planSlugs = array_values(array_filter(array_map(fn($p) => strtolower((string)($p['slug'] ?? '')), $plans)));
+        $planSlugs = array_values(array_filter(array_map(fn($p) => strtolower((string)($p['slug'] ?? '')), $plans), fn($s) => $s !== '' && $s !== 'free'));
 
         $systemPrompt = "You translate an admin's plain-English CRM question for \"{$platformName}\" into safe structured query filters.\n"
             . "Allowed stages: new_lead, hot_prospect, kyc_pending, ftd_ready, active_trader, vip, at_risk, dormant, churned, compliance_hold.\n"

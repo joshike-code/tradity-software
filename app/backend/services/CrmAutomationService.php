@@ -261,9 +261,14 @@ class CrmAutomationService
                     continue;
                 }
 
-                $recPlanSlug = strtolower((string)($cand['recommended_plan_slug'] ?? ''));
-                $recPlan = $planMap[$recPlanSlug] ?? ($plans[0] ?? null);
-                $recPlanName = $recPlan ? (string)$recPlan['name'] : 'Paid Plan';
+                $recPlanSlug = strtolower(trim((string)($cand['recommended_plan_slug'] ?? '')));
+                if ($recPlanSlug === '' || $recPlanSlug === 'free') {
+                    $recPlan = $plans[0] ?? null;
+                    $recPlanSlug = $recPlan ? strtolower((string)$recPlan['slug']) : 'basic';
+                } else {
+                    $recPlan = $planMap[$recPlanSlug] ?? ($plans[0] ?? null);
+                }
+                $recPlanName = $recPlan ? (string)$recPlan['name'] : 'Basic';
                 $recPlanMin = $recPlan ? (float)$recPlan['min_amount'] : 0.0;
 
                 // VIP Manual-Approval Shield: never autopilot high-LTV clients
@@ -431,8 +436,9 @@ class CrmAutomationService
         $optionsEnabled = $optionsEnabled ?? PlatformService::isOptionsEnabled(true);
         $cfdsEnabled = $cfdsEnabled ?? PlatformService::isCfdsEnabled(true);
         $minPaid = 200.0;
-        if (!empty($planMap)) {
-            $first = reset($planMap);
+        $paidOnly = array_filter($planMap, fn($p, $slug) => strtolower((string)$slug) !== 'free' && (float)($p['min_amount'] ?? 0) > 0, ARRAY_FILTER_USE_BOTH);
+        if (!empty($paidOnly)) {
+            $first = reset($paidOnly);
             $minPaid = max(1.0, (float)($first['min_amount'] ?? 200.0));
         }
 
