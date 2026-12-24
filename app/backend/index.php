@@ -76,6 +76,10 @@ switch($request) {
         require 'routes/public/officeLocations.php';
         break;
 
+    case $host.'api/public/support_contact':
+        require 'routes/public/supportContact.php';
+        break;
+
     case $host.'api/register':
         require 'routes/register.php';
         break;

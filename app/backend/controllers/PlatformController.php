@@ -96,6 +96,13 @@ class PlatformController {
 
         PlatformService::updateSettings($filteredInput);
     }
+
+    public static function getPublicSupportContact() {
+        $supportEmail = PlatformService::getSupportEmail();
+        Response::success([
+            'support_email' => $supportEmail,
+        ]);
+    }
 }
 
 
