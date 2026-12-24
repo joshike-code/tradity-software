@@ -1,0 +1,2 @@
+*Fixed installer errors
+*Added better installer optimization
