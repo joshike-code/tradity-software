@@ -67,7 +67,7 @@ Live demo: https://traditi.degiantstore.live
    Obtain this from your merchant after purchasing the software.
 
 8. **Configure Mail Settings**  
-   Go to **Admin Settings** and configure mail settings to enable OTP verification for new users.
+   Go to **Admin Settings → Mail Settings** and configure mail settings to enable OTP verification for new users.
 
 9. **Set Up Cron**  
    Add the 2 scripts below to your server’s cron scheduler (every 5 minutes):
@@ -76,16 +76,21 @@ Live demo: https://traditi.degiantstore.live
      > Get the full and correct path as well as instructions for your cron setup by visiting `https://yourdomain.com/app/backend/websocket/get_cron_commands.php`
 
 10. **Configure API Keys**  
-    Configure your API keys in **Admin Settings** for realtime price data and AI features. Get them at:
+    Configure your API keys in **Admin Settings → Platform APIs** for realtime price data, AI features/CRM and Admin notifications. Get them at:
 
 - Finnhub: `finnhub.io`
 - Deepseek: `platform.deepseek.com`
-  > **Important:** Do not use the same API keys on multiple Traditi softwares. One key per Traditi software
+- Telegram: `Telegram app`
+  > **Important:** Do not use the same Finnhub API keys on multiple Traditi softwares. One key per Traditi software.
 
-11. **Use European Servers!**  
+11. **Use built-in mail client for customer support**  
+    For the best customer support experience, we recommend using our built-in mail client.
+    Please configure your IMAP/SMTP settings in **Admin Settings → Support Mail Client**
+
+12. **Use European Servers!**  
     The software also uses binance API which might fail if you do not use a shared hosting/VPS server located in Europe.
 
-12. **Done!**  
+13. **Done!**  
     You can now use your Traditi platform. Be sure to update it when prompted.
 
 ---

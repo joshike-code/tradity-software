@@ -1,0 +1,2 @@
+*Improved CRM engine with more aggresive funelling
+*Optimized telegram notifications for less noise
