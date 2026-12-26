@@ -1,0 +1,4 @@
+*Added 3-Layer Anti-Bot System with optional Cloudflare Turnstile
+*Added Suspicious Sign-up Protection
+*Added Email Blacklist and suspicious user email auto-flagging
+*Enhanced Admin Security Dashboard
