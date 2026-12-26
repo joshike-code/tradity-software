@@ -80,9 +80,11 @@ class CrmProfileService
         }
         $conn = Database::ensureConnection();
         CrmTrackingService::ensureTables($conn);
+        require_once __DIR__ . '/EmailRiskService.php';
+        EmailRiskService::ensureSchema($conn);
         self::ensureProfileRow($userId);
 
-        $uRes = $conn->query("SELECT id, fname, lname, email, status, wallet_balance, first_deposit, basic_kyc_completed, poi_status, poi_submitted_at, poa_status, poa_submitted_at, tax_info_required, tax_info_filled, date_registered FROM users WHERE id = {$userId} LIMIT 1");
+        $uRes = $conn->query("SELECT id, fname, lname, email, status, COALESCE(is_suspicious, 0) AS is_suspicious, wallet_balance, first_deposit, basic_kyc_completed, poi_status, poi_submitted_at, poa_status, poa_submitted_at, tax_info_required, tax_info_filled, date_registered FROM users WHERE id = {$userId} LIMIT 1");
         $user = $uRes ? $uRes->fetch_assoc() : null;
         if (!$user) {
             return null;
@@ -480,7 +482,7 @@ class CrmProfileService
             $kycPending = (!empty($user['poi_submitted_at']) && ($user['poi_status'] ?? '') === 'unverified')
                 || (!empty($user['poa_submitted_at']) && ($user['poa_status'] ?? '') === 'unverified')
                 || (!empty($user['tax_info_required']) && empty($user['tax_info_filled']));
-            if (strtolower((string)($user['status'] ?? '')) === 'suspended') {
+            if (strtolower((string)($user['status'] ?? '')) === 'suspended' || !empty($user['is_suspicious'])) {
                 $stage = 'compliance_hold';
             } elseif ($netDeposits >= 1000.0 || in_array($activePlanSlug, ['premium', 'vip'], true) && $planStatus === 'active') {
                 $stage = ($daysSinceSeen >= 14 || $pendingWdCount > 0) ? 'at_risk' : 'vip';
@@ -736,6 +738,8 @@ class CrmProfileService
     {
         $conn = Database::ensureConnection();
         CrmTrackingService::ensureTables($conn);
+        require_once __DIR__ . '/EmailRiskService.php';
+        EmailRiskService::ensureSchema($conn);
         $profile = self::refreshUserMetrics($userId);
         if (!$profile) {
             throw new Exception('Client not found.');
@@ -743,7 +747,10 @@ class CrmProfileService
 
         $onlineCutoff = OnlineActivityService::getCutoffUtc();
         $uRes = $conn->query(
-            "SELECT u.id, u.fname, u.lname, u.email, u.phone, u.reg_country, u.status, u.first_deposit,
+            "SELECT u.id, u.fname, u.lname, u.email, u.phone, u.ip_address, u.reg_country, u.status, u.first_deposit,
+                    COALESCE(u.is_suspicious, 0) AS is_suspicious,
+                    COALESCE(u.risk_score, 0) AS risk_score,
+                    u.risk_reasons_json, u.risk_source, u.suspicious_flagged_at, u.suspicious_cleared_at,
                     COALESCE((SELECT a.online_status FROM accounts a WHERE a.user_id = u.id AND a.online_status IN ('online','away') AND a.last_heartbeat IS NOT NULL AND a.last_heartbeat > '{$onlineCutoff}' ORDER BY CASE WHEN a.online_status = 'online' THEN 0 ELSE 1 END, a.last_heartbeat DESC LIMIT 1), 'offline') AS online_status,
                     (SELECT MAX(a.last_activity) FROM accounts a WHERE a.user_id = u.id) AS last_activity,
                     u.basic_kyc_completed, u.financial_assessment_completed,
@@ -756,6 +763,10 @@ class CrmProfileService
         if (!$user) {
             throw new Exception('Client not found.');
         }
+        $user['is_suspicious'] = !empty($user['is_suspicious']) ? 1 : 0;
+        $user['risk_score'] = (int)($user['risk_score'] ?? 0);
+        $decReasons = !empty($user['risk_reasons_json']) ? json_decode((string)$user['risk_reasons_json'], true) : [];
+        $user['risk_reasons'] = is_array($decReasons) ? array_values($decReasons) : [];
 
         // Pending Deposits with proof paths
         $pendingDeposits = [];
@@ -935,9 +946,11 @@ class CrmProfileService
         usort($timeline, fn($a, $b) => strcmp($b['at_iso'], $a['at_iso']));
         $timeline = array_slice($timeline, 0, 50);
 
+        require_once __DIR__ . '/KycService.php';
         return [
             'user'            => $user,
             'profile'         => $profile,
+            'kyc_summary'     => KycService::getUserKycSummary($userId),
             'plans_catalog'   => self::getPaidPlansCatalog(),
             'feature_flags'   => [
                 'options_enabled' => PlatformService::isOptionsEnabled(true),

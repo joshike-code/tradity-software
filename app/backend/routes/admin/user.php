@@ -51,6 +51,10 @@ switch ($_SERVER['REQUEST_METHOD']) {
                 UserController::updateTaxInfoRequirement($id);
             } elseif($action === 'exclude-from-system') {
                 UserController::updateExcludeFromSystem($id);
+            } elseif($action === 'kyc-overrides') {
+                UserController::updateUserKycOverrides($id);
+            } elseif($action === 'suspicious-status') {
+                UserController::updateUserSuspiciousStatus($id, (int)$user_id);
             } else {
                 Response::error('Invalid action', 400);
             }

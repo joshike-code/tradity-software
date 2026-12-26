@@ -386,6 +386,9 @@ class UserService
             TradeAccountService::switchCurrentAccount($user_id, $account['id_hash']);
             TradeAccountService::ensureDemoOptionsAccount((int)$user_id);
 
+            require_once __DIR__ . '/EmailRiskService.php';
+            EmailRiskService::evaluateAndApplyOnRegistration((int)$user_id, (string)$email, $ip_address);
+
             NotificationService::sendWelcomeNotification($user_id);
             if (class_exists('HookManager')) {
                 HookManager::doAction('user.register.after', [
@@ -445,6 +448,9 @@ class UserService
             $account = TradeAccountService::createAccount($user_id, 'demo', $default_balance, 'cfds');
             TradeAccountService::switchCurrentAccount($user_id, $account['id_hash']);
             TradeAccountService::ensureDemoOptionsAccount((int)$user_id);
+
+            require_once __DIR__ . '/EmailRiskService.php';
+            EmailRiskService::evaluateAndApplyOnRegistration((int)$user_id, (string)$email, $ip_address);
 
             NotificationService::sendWelcomeNotification($user_id);
             Response::success('User created successfully');
@@ -820,7 +826,9 @@ class UserService
     {
         KycService::ensureV2Schema();
         self::ensureExcludedColumn();
+        require_once __DIR__ . '/EmailRiskService.php';
         $conn = Database::getConnection();
+        EmailRiskService::ensureSchema($conn);
         
         // Consider accounts offline if no heartbeat in last 2 minutes
         $two_minutes_ago = gmdate('Y-m-d H:i:s', strtotime('-2 minutes'));
@@ -840,6 +848,12 @@ class UserService
                 u.permissions, 
                 u.status, 
                 COALESCE(u.excluded_from_system, 0) AS excluded_from_system,
+                COALESCE(u.is_suspicious, 0) AS is_suspicious,
+                COALESCE(u.risk_score, 0) AS risk_score,
+                u.risk_reasons_json,
+                u.risk_source,
+                u.suspicious_flagged_at,
+                u.suspicious_cleared_at,
                 u.current_account,
                 u.current_options_account,
                 COALESCE(u.wallet_balance, 0.00) AS wallet_balance,
@@ -885,6 +899,10 @@ class UserService
         $result['wallet_balance'] = isset($result['wallet_balance']) ? (float)$result['wallet_balance'] : 0.0;
         $result['first_deposit'] = (($result['first_deposit'] ?? 'no') === 'yes') ? 'yes' : 'no';
         $result['excluded_from_system'] = !empty($result['excluded_from_system']) ? 1 : 0;
+        $result['is_suspicious'] = !empty($result['is_suspicious']) ? 1 : 0;
+        $result['risk_score'] = (int)($result['risk_score'] ?? 0);
+        $decodedReasons = !empty($result['risk_reasons_json']) ? json_decode((string)$result['risk_reasons_json'], true) : [];
+        $result['risk_reasons'] = is_array($decodedReasons) ? array_values($decodedReasons) : [];
         if ($result['excluded_from_system'] === 1) {
             $result['online_status'] = 'offline';
         }
@@ -900,7 +918,9 @@ class UserService
     public static function getAllUsers($role = 'user') {
         KycService::ensureV2Schema();
         self::ensureExcludedColumn();
+        require_once __DIR__ . '/EmailRiskService.php';
         $conn = Database::getConnection();
+        EmailRiskService::ensureSchema($conn);
         
         // Consider accounts offline if no heartbeat in last 2 minutes
         $two_minutes_ago = gmdate('Y-m-d H:i:s', strtotime('-2 minutes'));
@@ -913,6 +933,9 @@ class UserService
                 u.email, 
                 u.status, 
                 COALESCE(u.excluded_from_system, 0) AS excluded_from_system,
+                COALESCE(u.is_suspicious, 0) AS is_suspicious,
+                COALESCE(u.risk_score, 0) AS risk_score,
+                u.risk_source,
                 u.reg_country, 
                 u.permissions, 
                 u.basic_kyc_completed,
@@ -947,6 +970,8 @@ class UserService
         
         while ($row = $result->fetch_assoc()) {
             $row['excluded_from_system'] = !empty($row['excluded_from_system']) ? 1 : 0;
+            $row['is_suspicious'] = !empty($row['is_suspicious']) ? 1 : 0;
+            $row['risk_score'] = (int)($row['risk_score'] ?? 0);
             if ($row['excluded_from_system'] === 1) {
                 $row['online_status'] = 'offline';
             }

@@ -6,8 +6,8 @@
 
 This software was built by [Joshike-code](https://github.com/joshike-code) for **Degiant Software**.
 
-Official website: https://degiantstore.live
-Live demo: https://traditi.degiantstore.live
+Official website: https://degiantsoftware.live
+Live demo: https://traditi.degiantsoftware.live
 
 ---
 

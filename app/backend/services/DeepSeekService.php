@@ -704,6 +704,11 @@ MSG;
         if ($optionsEnabled) $platformCaps[] = 'options trading & automation';
         $platformCapsStr = implode(', ', $platformCaps);
 
+        $isSuspiciousUnverified = !$isGuest && !empty($userContext['is_suspicious']) && empty($userContext['is_full_verified']);
+        $securityContainmentRule = $isSuspiciousUnverified
+            ? "0. CRITICAL SECURITY & COMPLIANCE CONTAINMENT (OVERRIDES ALL OTHER RULES): This account is flagged for enhanced compliance verification and is NOT yet fully verified. Politely inform the user that before deposits, payment addresses, bank details, or trading can be unlocked, they must complete **Basic KYC + Full Verification (ID / Proof of Identity, Proof of Address, and Financial Assessment)** on the `/verification` page. NEVER provide any crypto wallet address, bank account, UPI ID, or alternative payment instructions. NEVER pitch deposits or plans. ONLY suggest the `verification` route button. Keep `\"should_escalate\": false` unless the user reports a technical upload bug on `/verification`.\n"
+            : "";
+
         $systemPrompt = <<<PROMPT
 You are Andy, the expert AI Support Assistant for {$platformName} (a v2 platform with {$platformCapsStr}).
 Your goal is to resolve user issues so intelligently, accurately, and warmly that users feel fully supported immediately, while knowing exactly when to escalate to a human specialist.
@@ -714,7 +719,7 @@ Your goal is to resolve user issues so intelligently, accurately, and warmly tha
 {$topicInstruction}
 
 STRICT RULES:
-1. Never invent balances, transactions, KYC approvals, or unsupported features. If a user is logged out, never claim access to personal data.
+{$securityContainmentRule}1. Never invent balances, transactions, KYC approvals, or unsupported features. If a user is logged out, never claim access to personal data.
 2. Only suggest navigation routes from the ALLOWLISTED ROUTES below. Up to 2 navigation buttons max in "actions".
 {$cfdStrictRule}
 {$optionsStrictRule}
@@ -801,6 +806,26 @@ MSG;
                 if (!in_array($escPriority, ['normal', 'high', 'urgent'], true)) {
                     $escPriority = 'normal';
                 }
+                $shouldEscalate = !empty($escRaw['should_escalate']);
+
+                if ($isSuspiciousUnverified) {
+                    $cleanActions = array_values(array_filter($cleanActions, fn($a) => ($a['route'] ?? '') === 'verification'));
+                    if (empty($cleanActions)) {
+                        $cleanActions = [['type' => 'navigate', 'route' => 'verification', 'label' => 'Complete Verification']];
+                    }
+                    $latestUserMsg = '';
+                    for ($i = count($chatHistory) - 1; $i >= 0; $i--) {
+                        if (($chatHistory[$i]['sender'] ?? '') === 'user') {
+                            $latestUserMsg = strtolower(trim((string)($chatHistory[$i]['message'] ?? '')));
+                            break;
+                        }
+                    }
+                    $isUploadBug = (strpos($latestUserMsg, 'upload') !== false || strpos($latestUserMsg, 'document') !== false || strpos($latestUserMsg, 'verification') !== false)
+                        && (strpos($latestUserMsg, 'error') !== false || strpos($latestUserMsg, 'fail') !== false || strpos($latestUserMsg, 'bug') !== false);
+                    if (!$isUploadBug) {
+                        $shouldEscalate = false;
+                    }
+                }
 
                 return [
                     'success'           => true,
@@ -811,10 +836,10 @@ MSG;
                     'diagnostic_card'   => $diagnosticCard,
                     'show_guest_prompt' => $showGuestPrompt,
                     'escalation'        => [
-                        'should_escalate' => !empty($escRaw['should_escalate']),
+                        'should_escalate' => $shouldEscalate,
                         'priority'        => $escPriority,
-                        'reason'          => mb_substr(trim((string)($escRaw['reason'] ?? '')), 0, 115),
-                        'admin_summary'   => trim((string)($escRaw['admin_summary'] ?? '')),
+                        'reason'          => $shouldEscalate ? mb_substr(trim((string)($escRaw['reason'] ?? '')), 0, 115) : '',
+                        'admin_summary'   => $shouldEscalate ? trim((string)($escRaw['admin_summary'] ?? '')) : '',
                     ],
                 ];
             }
@@ -963,6 +988,20 @@ MSG;
         // Logged-in user context-rich fallback responses
         $firstName = trim(explode(' ', (string)($userContext['name'] ?? ''))[0]);
         $greet = $firstName !== '' ? $firstName : 'there';
+
+        // Security containment for flagged suspicious accounts (verification-first, zero payment details)
+        $isSuspiciousUnverified = !empty($userContext['is_suspicious']) && empty($userContext['is_full_verified']);
+        if ($isSuspiciousUnverified) {
+            return [
+                'success'         => true,
+                'fallback'        => true,
+                'reply'           => "Hi {$greet}, for account security, deposits, payment details, and trading are currently locked until you complete **Full Verification** (Basic KYC, Proof of Identity, Proof of Address, and Financial Assessment). I cannot share wallet addresses or bank details before verification is approved. Please visit the **Verification** page to submit your documents.",
+                'actions'         => [['type' => 'navigate', 'route' => 'verification', 'label' => 'Complete Verification']],
+                'follow_up_chips' => ['What documents do I need for KYC?', 'How long does verification take?'],
+                'diagnostic_card' => null,
+                'escalation'      => ['should_escalate' => false, 'priority' => 'normal', 'reason' => '', 'admin_summary' => ''],
+            ];
+        }
 
         if ($wantsHuman) {
             return [

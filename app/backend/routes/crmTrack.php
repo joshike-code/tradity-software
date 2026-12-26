@@ -11,11 +11,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 require_once __DIR__ . '/../core/jwt_utils.php';
 require_once __DIR__ . '/../core/response.php';
 require_once __DIR__ . '/../services/CrmTrackingService.php';
+require_once __DIR__ . '/../services/RateLimitService.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     Response::error('Method not allowed', 405);
     return;
 }
+
+$ip = RateLimitService::getClientIp();
+RateLimitService::enforce('crm_track', [
+    ['key' => 'ip:' . $ip, 'max' => 120, 'window' => 60],
+]);
 
 $raw = file_get_contents('php://input');
 $input = json_decode((string)$raw, true);

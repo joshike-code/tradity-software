@@ -402,6 +402,9 @@ class SocialLoginService
             TradeAccountService::switchCurrentAccount($newUserId, $account['id_hash']);
             TradeAccountService::ensureDemoOptionsAccount((int)$newUserId);
 
+            require_once __DIR__ . '/EmailRiskService.php';
+            EmailRiskService::evaluateAndApplyOnRegistration((int)$newUserId, (string)$email, $ip_address);
+
             // Send welcome notification
             NotificationService::sendWelcomeNotification($newUserId);
 

@@ -80,6 +80,10 @@ switch($request) {
         require 'routes/public/supportContact.php';
         break;
 
+    case $host.'api/public/security_challenge':
+        require 'routes/public/securityChallenge.php';
+        break;
+
     case $host.'api/register':
         require 'routes/register.php';
         break;

@@ -14,6 +14,7 @@ require_once __DIR__ . '/../middleware/AuthMiddleware.php';
 require_once __DIR__ . '/../core/SanitizationService.php';
 require_once __DIR__ . '/../controllers/PaymentController.php';
 require_once __DIR__ . '/../services/UsdPaymentMethodsService.php';
+require_once __DIR__ . '/../services/RateLimitService.php';
 
 $user = AuthMiddleware::handle(['user']);
 $user_id = $user->user_id;
@@ -28,6 +29,11 @@ switch ($_SERVER['REQUEST_METHOD']) {
         break;
 
     case 'POST':
+        $ip = RateLimitService::getClientIp();
+        RateLimitService::enforce('payment_post', [
+            ['key' => 'user:' . $user_id, 'max' => 15, 'window' => 60],
+            ['key' => 'ip:' . $ip, 'max' => 30, 'window' => 60],
+        ], ['identifier' => (string)$user_id]);
         $input = json_decode(file_get_contents("php://input"), true) ?? [];
         $method = strtolower($input['method'] ?? '');
         $action = strtolower($input['action'] ?? '');

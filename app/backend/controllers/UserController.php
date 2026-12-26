@@ -616,5 +616,79 @@ class UserController {
         }
         UserService::closeUserAccount((int)$user_id, $closeToken, $reasons);
     }
+
+    public static function updateUserKycOverrides($id) {
+        $uid = (int)$id;
+        if ($uid <= 0) {
+            Response::error('Invalid user ID', 400);
+        }
+        $rawInput = json_decode(file_get_contents("php://input"), true) ?? [];
+        require_once __DIR__ . '/../services/KycService.php';
+
+        $preset = isset($rawInput['preset']) ? strtolower(trim((string)$rawInput['preset'])) : '';
+        if ($preset === 'require_all') {
+            $summary = KycService::setAllStrictOverridesForUser($uid);
+        } elseif ($preset === 'reset_global') {
+            $summary = KycService::updateUserKycOverrides($uid, []);
+        } else {
+            $overrides = is_array($rawInput['overrides'] ?? null) ? $rawInput['overrides'] : $rawInput;
+            $summary = KycService::updateUserKycOverrides($uid, $overrides);
+        }
+
+        Response::success([
+            'message' => 'User KYC rules updated.',
+            'kyc'     => $summary,
+        ]);
+    }
+
+    public static function updateUserSuspiciousStatus($id, int $adminId = 0) {
+        $uid = (int)$id;
+        if ($uid <= 0) {
+            Response::error('Invalid user ID', 400);
+        }
+        $rawInput = json_decode(file_get_contents("php://input"), true) ?? [];
+        require_once __DIR__ . '/../services/EmailRiskService.php';
+
+        $flagVal = filter_var($rawInput['is_suspicious'] ?? false, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+        $isSuspicious = ($flagVal === true);
+
+        if (!$isSuspicious) {
+            $resetKyc = array_key_exists('reset_kyc_overrides', $rawInput)
+                ? (filter_var($rawInput['reset_kyc_overrides'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) !== false)
+                : true;
+            $res = EmailRiskService::clearSuspiciousFlag($uid, $adminId, $resetKyc);
+            Response::success([
+                'message'       => $resetKyc ? 'User marked safe and KYC rules reset to global defaults.' : 'User marked safe (custom KYC rules kept).',
+                'is_suspicious' => 0,
+                'kyc'           => $res['kyc'] ?? null,
+            ]);
+        }
+
+        $reason = trim((string)($rawInput['reason'] ?? ''));
+        $db = Database::ensureConnection();
+        $uRes = $db->query("SELECT email FROM users WHERE id = {$uid} LIMIT 1");
+        $uRow = $uRes ? $uRes->fetch_assoc() : null;
+        if (!$uRow) {
+            Response::error('User not found', 404);
+        }
+        $domain = EmailRiskService::extractDomain((string)$uRow['email']);
+        $res = EmailRiskService::flagUserAsSuspicious($uid, [
+            'is_suspicious' => true,
+            'risk_score'    => 90,
+            'reasons'       => [$reason !== '' ? $reason : 'Manually flagged as suspicious by admin'],
+            'source'        => 'admin_manual',
+            'domain'        => $domain,
+            'mx_hosts'      => [],
+        ], 'admin_manual');
+
+        require_once __DIR__ . '/../services/KycService.php';
+        Response::success([
+            'message'       => 'User flagged as suspicious and all 6 KYC gates locked ON.',
+            'is_suspicious' => 1,
+            'risk_score'    => $res['risk_score'] ?? 90,
+            'risk_reasons'  => $res['reasons'] ?? [],
+            'kyc'           => KycService::getUserKycSummary($uid),
+        ]);
+    }
 }
 

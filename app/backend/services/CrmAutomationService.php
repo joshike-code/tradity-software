@@ -484,6 +484,7 @@ class CrmAutomationService
                 INNER JOIN users u ON u.id = p.user_id
                 WHERE u.role = 'user'
                   AND COALESCE(u.excluded_from_system, 0) = 0
+                  AND COALESCE(u.is_suspicious, 0) = 0
                   AND ({$where})
                 ORDER BY {$orderSql}
                 LIMIT {$limit}";

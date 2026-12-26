@@ -10,13 +10,17 @@ error_reporting(E_ALL);
 require_once __DIR__ . '/../core/response.php';
 require_once __DIR__ . '/../middleware/AuthMiddleware.php';
 require_once __DIR__ . '/../controllers/PaymentWalletsController.php';
+require_once __DIR__ . '/../services/KycService.php';
 
 $user = AuthMiddleware::handle(['user']);
 $user_id = $user->user_id;
 
 switch ($_SERVER['REQUEST_METHOD']) {
     case 'GET':
-        PaymentWalletsController::getWallets(true);
+        $kycPerm = KycService::checkUserKycPermission('deposit', (int)$user_id);
+        $redactAddresses = empty($kycPerm['has_access']);
+        $kycError = $redactAddresses ? ($kycPerm['error_message'] ?? 'KYC_REQUIRED') : null;
+        PaymentWalletsController::getWallets(true, $redactAddresses, $kycError);
         break;
 
     default:

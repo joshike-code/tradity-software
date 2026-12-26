@@ -16,6 +16,7 @@ require_once __DIR__ . '/../middleware/AuthMiddleware.php';
 require_once __DIR__ . '/../services/PlatformService.php';
 require_once __DIR__ . '/../services/CryptoRateService.php';
 require_once __DIR__ . '/../services/PaymentoService.php';
+require_once __DIR__ . '/../services/KycService.php';
 
 $user = AuthMiddleware::handle(['user']);
 
@@ -24,6 +25,18 @@ if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
     echo json_encode(['status' => 'error', 'message' => 'Method not allowed']);
     exit;
 }
+
+$kycPerm = KycService::checkUserKycPermission('deposit', (int)$user->user_id);
+if (empty($kycPerm['has_access'])) {
+    Response::error($kycPerm['error_message'] ?? 'KYC_REQUIRED', 403);
+}
+
+require_once __DIR__ . '/../services/RateLimitService.php';
+$ip = RateLimitService::getClientIp();
+RateLimitService::enforce('deposit_info', [
+    ['key' => 'user:' . $user->user_id, 'max' => 25, 'window' => 60],
+    ['key' => 'ip:' . $ip, 'max' => 40, 'window' => 60],
+], ['identifier' => (string)$user->user_id]);
 
 $coin = strtoupper(trim((string)SanitizationService::sanitizeParam($_GET['coin'] ?? '')));
 $network = trim((string)SanitizationService::sanitizeParam($_GET['network'] ?? ''));

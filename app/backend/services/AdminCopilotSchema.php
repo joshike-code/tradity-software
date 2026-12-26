@@ -111,7 +111,7 @@ Your mission is to let the admin see, understand, analyze, and perform EVERY pla
 - Granted Permissions: {$grantedStr}
 
 ## Database Schema Map (for `run_readonly_analytics_query` — MySQL / MariaDB)
-- `users`: id, role ('user'|'admin'|'superadmin'), excluded_from_system (0|1 — ALWAYS filter `COALESCE(excluded_from_system, 0) = 0` for platform totals, counts, online stats & analytics unless the admin explicitly asks about excluded/test users), fname, lname, email, phone, reg_country, country, account_currency, wallet_balance, first_deposit ('yes'|'no'), status ('active'|'suspended'|'closed'), date_registered, basic_kyc_completed (0|1), poi_status ('unverified'|'reverification'|'verified'), poi_submitted_at, poa_status ('unverified'|'reverification'|'verified'), poa_submitted_at, tax_info_required (0|1), tax_info_filled (0|1), kyc_status
+- `users`: id, role ('user'|'admin'|'superadmin'), excluded_from_system (0|1 — ALWAYS filter `COALESCE(excluded_from_system, 0) = 0` for platform totals, counts, online stats & analytics unless the admin explicitly asks about excluded/test users), is_suspicious (0|1 — flagged by disposable-email/MX/velocity/scraping risk engine), risk_score (0-100), risk_source, kyc_overrides_json (per-user JSON override of the 6 global KYC gates; null = inherit global), fname, lname, email, phone, reg_country, country, account_currency, wallet_balance, first_deposit ('yes'|'no'), status ('active'|'suspended'|'closed'), date_registered, basic_kyc_completed (0|1), poi_status ('unverified'|'reverification'|'verified'), poi_submitted_at, poa_status ('unverified'|'reverification'|'verified'), poa_submitted_at, tax_info_required (0|1), tax_info_filled (0|1), kyc_status
 - `accounts`: id, user_id, id_hash, type ('demo'|'real'), service ('cfds'|'options'), balance, leverage, first_deposit, status, online_status ('online'|'away'|'offline'), last_activity, last_heartbeat, date
   (NOTE: Online presence lives on `accounts`, NOT `users`. A user is truly online ONLY when `accounts.online_status = 'online' AND accounts.last_heartbeat > UTC_TIMESTAMP() - INTERVAL 150 SECOND`.)
 - `payments`: id, user_id, account, method ('crypto'|'bank'|'upi'|'paymento'|'card'|'paypal'|'paystack'|...), tx_ref, tx_hash, amount, amount_settled, coin, network, bank_name, account_number, upi_id, status ('pending'|'success'|'failed'), description, proof, date
@@ -369,16 +369,20 @@ PROMPT;
         if (self::anyPerm($permFlags, ['manage_users', 'create_users'])) {
             $tools[] = self::fn(
                 'manage_user',
-                'Propose user account operations: update status (active|suspended|closed), update profile fields, approve/reject KYC (poi|poa), toggle tax info requirement, exclude/include a test user from system analytics & counts (toggle_exclude_from_system), create a new user, or delete a user.',
+                'Propose user account operations: update status (active|suspended|closed), update profile fields, approve/reject KYC (poi|poa), toggle tax info requirement, exclude/include a test user from system analytics & counts (toggle_exclude_from_system), override per-user KYC gates (set_user_kyc_overrides), flag/clear suspicious status (update_suspicious_status), create a new user, or delete a user.',
                 [
-                    'sub_action' => ['type' => 'string', 'enum' => ['update_status', 'update_profile', 'verify_kyc', 'toggle_tax_info', 'toggle_exclude_from_system', 'create_user', 'delete_user']],
-                    'user_id'    => ['type' => 'integer', 'description' => 'Required except for create_user.'],
-                    'status'     => ['type' => 'string', 'description' => 'For update_status (active|suspended|closed) or verify_kyc (verified|reverification|unverified).'],
-                    'doc_type'   => ['type' => 'string', 'enum' => ['poi', 'poa'], 'description' => 'Required for verify_kyc.'],
-                    'reason'     => ['type' => 'string', 'description' => 'Optional rejection reason for verify_kyc or closure reason.'],
-                    'required'   => ['type' => 'boolean', 'description' => 'Required for toggle_tax_info.'],
-                    'excluded'   => ['type' => 'boolean', 'description' => 'True to exclude test user from system stats/CRM/online list, false to include again (for toggle_exclude_from_system).'],
-                    'fields'     => ['type' => 'object', 'description' => 'Fields for update_profile or create_user (fname, lname, email, country, password, phone, etc.).', 'properties' => (object)[]],
+                    'sub_action'          => ['type' => 'string', 'enum' => ['update_status', 'update_profile', 'verify_kyc', 'toggle_tax_info', 'toggle_exclude_from_system', 'set_user_kyc_overrides', 'update_suspicious_status', 'create_user', 'delete_user']],
+                    'user_id'             => ['type' => 'integer', 'description' => 'Required except for create_user.'],
+                    'status'              => ['type' => 'string', 'description' => 'For update_status (active|suspended|closed) or verify_kyc (verified|reverification|unverified).'],
+                    'doc_type'            => ['type' => 'string', 'enum' => ['poi', 'poa'], 'description' => 'Required for verify_kyc.'],
+                    'reason'              => ['type' => 'string', 'description' => 'Optional rejection reason for verify_kyc, closure reason, or suspicious flag reason.'],
+                    'required'            => ['type' => 'boolean', 'description' => 'Required for toggle_tax_info.'],
+                    'excluded'            => ['type' => 'boolean', 'description' => 'True to exclude test user from system stats/CRM/online list, false to include again (for toggle_exclude_from_system).'],
+                    'preset'              => ['type' => 'string', 'enum' => ['require_all', 'reset_global'], 'description' => 'Optional preset for set_user_kyc_overrides.'],
+                    'overrides'           => ['type' => 'object', 'description' => 'Map of the 6 KYC gate keys to true (Force ON), false (Exempt OFF), or null (Inherit Global) for set_user_kyc_overrides.', 'properties' => (object)[]],
+                    'is_suspicious'       => ['type' => 'boolean', 'description' => 'True to flag user suspicious & lock all 6 KYC gates; false to mark safe (for update_suspicious_status).'],
+                    'reset_kyc_overrides' => ['type' => 'boolean', 'description' => 'When clearing suspicious flag, true resets KYC overrides to global defaults (default true).'],
+                    'fields'              => ['type' => 'object', 'description' => 'Fields for update_profile or create_user (fname, lname, email, country, password, phone, etc.).', 'properties' => (object)[]],
                 ],
                 ['sub_action']
             );

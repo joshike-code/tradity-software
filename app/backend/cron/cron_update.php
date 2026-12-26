@@ -229,4 +229,38 @@ try {
     error_log("Cron CRM 360 Sync Error: " . $e->getMessage());
 }
 
+// -------------------------------------------------------------
+// 6. Daily Disposable Email Blocklist Sync
+// -------------------------------------------------------------
+try {
+    require_once __DIR__ . '/../services/EmailRiskService.php';
+    echo "\nChecking disposable email blocklist sync...\n";
+    $blRes = EmailRiskService::syncBlocklistsIfDue(false);
+    if (!empty($blRes['skipped'])) {
+        echo "Disposable email blocklist sync skipped (up to date: " . (int)($blRes['domain_count'] ?? 0) . " domains).\n";
+    } elseif (!empty($blRes['ok'])) {
+        echo "Disposable email blocklist synced: " . (int)($blRes['domain_count'] ?? 0) . " domains.\n";
+    } else {
+        echo "Disposable email blocklist sync warning: " . ($blRes['reason'] ?? $blRes['error'] ?? 'failed') . "\n";
+    }
+} catch (Throwable $e) {
+    echo "ERROR during disposable email blocklist sync: " . $e->getMessage() . "\n";
+    error_log("Cron Disposable Blocklist Sync Error: " . $e->getMessage());
+}
+
+// -------------------------------------------------------------
+// 7. Prune Expired Rate Limits & Old Security Events
+// -------------------------------------------------------------
+try {
+    require_once __DIR__ . '/../services/RateLimitService.php';
+    $prunedSec = RateLimitService::pruneExpired(30);
+    if (($prunedSec['rate_limits_deleted'] ?? 0) > 0 || ($prunedSec['security_events_deleted'] ?? 0) > 0) {
+        echo "Security cleanup: " . (int)$prunedSec['rate_limits_deleted'] . " rate limits, "
+            . (int)$prunedSec['security_events_deleted'] . " old security events pruned.\n";
+    }
+} catch (Throwable $e) {
+    echo "ERROR during rate limit cleanup: " . $e->getMessage() . "\n";
+    error_log("Cron Rate Limit Cleanup Error: " . $e->getMessage());
+}
+
 echo "Cron update job finished at " . date('Y-m-d H:i:s') . "\n";

@@ -55,7 +55,7 @@ class PaymentWalletsService
         return $row;
     }
 
-    public static function getAllWallets($getResult = false, bool $forUser = false)
+    public static function getAllWallets($getResult = false, bool $forUser = false, bool $redactAddresses = false, ?string $kycError = null)
     {
         $conn = Database::getConnection();
 
@@ -87,7 +87,13 @@ class PaymentWalletsService
 
         $wallets = [];
         while ($row = $result->fetch_assoc()) {
-            $wallets[] = self::annotateWallet($row, $activeSystem, $liveCoins, $pinCounts, $popData);
+            $annotated = self::annotateWallet($row, $activeSystem, $liveCoins, $pinCounts, $popData);
+            if ($redactAddresses) {
+                $annotated['address'] = '';
+                $annotated['address_redacted'] = true;
+                $annotated['kyc_required_error'] = $kycError;
+            }
+            $wallets[] = $annotated;
         }
 
         $stmt->close();

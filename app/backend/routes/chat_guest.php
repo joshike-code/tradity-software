@@ -24,31 +24,12 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     exit;
 }
 
-// Lightweight file-based per-IP rate limit (25 requests / 60s)
-$ip = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
-$ipHash = sha1($ip);
-$rateDir = __DIR__ . '/../cache/guest_chat_rate';
-if (!is_dir($rateDir)) {
-    @mkdir($rateDir, 0775, true);
-}
-$rateFile = $rateDir . '/' . $ipHash . '.json';
-$now = time();
-$timestamps = [];
-if (is_file($rateFile)) {
-    $rawRate = json_decode(@file_get_contents($rateFile), true);
-    if (is_array($rawRate)) {
-        $timestamps = array_values(array_filter($rawRate, function ($t) use ($now) {
-            return ($now - (int)$t) < 60;
-        }));
-    }
-}
-if (count($timestamps) >= 25) {
-    http_response_code(429);
-    echo json_encode(['status' => 'error', 'message' => 'Too many messages sent. Please wait a minute before trying again.']);
-    exit;
-}
-$timestamps[] = $now;
-@file_put_contents($rateFile, json_encode($timestamps));
+// Centralized MySQL-backed per-IP rate limit (25 requests / 60s)
+require_once __DIR__ . '/../services/RateLimitService.php';
+$ip = RateLimitService::getClientIp();
+RateLimitService::enforce('chat_guest', [
+    ['key' => 'ip:' . $ip, 'max' => 25, 'window' => 60],
+]);
 
 $rawInput = json_decode(file_get_contents("php://input"), true) ?? [];
 $action = $rawInput['action'] ?? ($_GET['action'] ?? 'send');

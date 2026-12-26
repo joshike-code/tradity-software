@@ -10,12 +10,23 @@ error_reporting(E_ALL);
 require_once __DIR__ . '/../core/response.php';
 require_once __DIR__ . '/../middleware/AuthMiddleware.php';
 require_once __DIR__ . '/../controllers/BankAccountsController.php';
+require_once __DIR__ . '/../services/KycService.php';
 
 $user = AuthMiddleware::handle(['user']);
 $user_id = $user->user_id;
 
 switch ($_SERVER['REQUEST_METHOD']) {
     case 'GET':
+        $kycPerm = KycService::checkUserKycPermission('deposit', (int)$user_id);
+        if (empty($kycPerm['has_access'])) {
+            Response::error($kycPerm['error_message'] ?? 'KYC_REQUIRED', 403);
+        }
+        require_once __DIR__ . '/../services/RateLimitService.php';
+        $ip = RateLimitService::getClientIp();
+        RateLimitService::enforce('bank_accounts', [
+            ['key' => 'user:' . $user_id, 'max' => 25, 'window' => 60],
+            ['key' => 'ip:' . $ip, 'max' => 40, 'window' => 60],
+        ], ['identifier' => (string)$user_id]);
         BankAccountsController::getBankAccounts();
         break;
 

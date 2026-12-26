@@ -469,7 +469,7 @@ class AdminCopilotActionTools
                 $userRow = null;
                 if ($sub !== 'create_user') {
                     if ($uid <= 0) return ['ok' => false, 'error' => 'user_id is required.'];
-                    $r = $conn->query("SELECT id, fname, lname, email, phone, status, COALESCE(excluded_from_system, 0) AS excluded_from_system, poi_status, poa_status, tax_info_required FROM users WHERE id = {$uid} LIMIT 1");
+                    $r = $conn->query("SELECT id, fname, lname, email, phone, status, COALESCE(excluded_from_system, 0) AS excluded_from_system, COALESCE(is_suspicious, 0) AS is_suspicious, COALESCE(risk_score, 0) AS risk_score, poi_status, poa_status, tax_info_required, kyc_overrides_json FROM users WHERE id = {$uid} LIMIT 1");
                     $userRow = $r ? $r->fetch_assoc() : null;
                     if (!$userRow) return ['ok' => false, 'error' => "User #{$uid} not found."];
                 }
@@ -493,6 +493,21 @@ class AdminCopilotActionTools
                     $newEx = self::toBool($args['excluded'] ?? true);
                     $title = ($newEx ? 'Exclude' : 'Restore') . " {$uLabel} " . ($newEx ? 'from' : 'to') . " System Analytics";
                     $changes[] = ['label' => 'Excluded from System', 'before' => !empty($userRow['excluded_from_system']) ? 'true' : 'false', 'after' => $newEx ? 'true' : 'false'];
+                } elseif ($sub === 'set_user_kyc_overrides') {
+                    $preset = strtolower(trim((string)($args['preset'] ?? '')));
+                    $title = $preset === 'require_all'
+                        ? "Lock All 6 KYC Gates ON for {$uLabel}"
+                        : ($preset === 'reset_global' ? "Reset KYC Overrides to Global for {$uLabel}" : "Update Per-User KYC Overrides for {$uLabel}");
+                    $changes[] = ['label' => 'KYC Overrides', 'before' => (string)($userRow['kyc_overrides_json'] ?? 'Global (inherit)'), 'after' => $preset !== '' ? $preset : json_encode($args['overrides'] ?? [])];
+                } elseif ($sub === 'update_suspicious_status') {
+                    $flag = self::toBool($args['is_suspicious'] ?? false);
+                    $risk = $flag ? 'high' : 'medium';
+                    $title = ($flag ? "Flag {$uLabel} as Suspicious (Lock All KYC)" : "Mark {$uLabel} Safe");
+                    $changes[] = ['label' => 'Suspicious Flag', 'before' => !empty($userRow['is_suspicious']) ? 'true' : 'false', 'after' => $flag ? 'true' : 'false'];
+                    if (!$flag) {
+                        $resetKyc = array_key_exists('reset_kyc_overrides', $args) ? self::toBool($args['reset_kyc_overrides']) : true;
+                        $changes[] = ['label' => 'Reset KYC Overrides', 'before' => '—', 'after' => $resetKyc ? 'true' : 'false'];
+                    }
                 } elseif ($sub === 'update_profile') {
                     $title = "Update Profile: {$uLabel}";
                     foreach ($fields as $k => $v) $changes[] = ['label' => (string)$k, 'before' => self::fmtVal($userRow[$k] ?? ''), 'after' => self::fmtVal($v)];
@@ -990,6 +1005,26 @@ class AdminCopilotActionTools
                     if ($sub === 'verify_kyc') return UserService::updateVerificationStatus($uid, ['doc_type' => $args['doc_type'] ?? 'poi', 'status' => $args['status'] ?? 'verified', 'reason' => $args['reason'] ?? '']);
                     if ($sub === 'toggle_tax_info') return UserService::updateTaxInfoRequirement($uid, ['required' => self::toBool($args['required'] ?? false)]);
                     if ($sub === 'toggle_exclude_from_system') return UserService::updateExcludeFromSystem($uid, ['excluded' => self::toBool($args['excluded'] ?? true)]);
+                    if ($sub === 'set_user_kyc_overrides') {
+                        $preset = strtolower(trim((string)($args['preset'] ?? '')));
+                        if ($preset === 'require_all') return KycService::setAllStrictOverridesForUser($uid);
+                        if ($preset === 'reset_global') return KycService::updateUserKycOverrides($uid, []);
+                        return KycService::updateUserKycOverrides($uid, is_array($args['overrides'] ?? null) ? $args['overrides'] : []);
+                    }
+                    if ($sub === 'update_suspicious_status') {
+                        require_once __DIR__ . '/EmailRiskService.php';
+                        $flag = self::toBool($args['is_suspicious'] ?? false);
+                        if (!$flag) {
+                            $resetKyc = array_key_exists('reset_kyc_overrides', $args) ? self::toBool($args['reset_kyc_overrides']) : true;
+                            return EmailRiskService::clearSuspiciousFlag($uid, $adminId, $resetKyc);
+                        }
+                        return EmailRiskService::flagUserAsSuspicious($uid, [
+                            'is_suspicious' => true,
+                            'risk_score'    => 90,
+                            'reasons'       => [trim((string)($args['reason'] ?? '')) ?: 'Flagged as suspicious via Admin Copilot'],
+                            'source'        => 'admin_copilot',
+                        ], 'admin_copilot');
+                    }
                     if ($sub === 'create_user') return UserService::createNewUser($f);
                     if ($sub === 'delete_user') return UserService::deleteUser($uid, 'user');
                     throw new \InvalidArgumentException('Invalid sub_action');

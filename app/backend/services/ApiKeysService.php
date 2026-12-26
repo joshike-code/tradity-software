@@ -11,7 +11,7 @@ class ApiKeysService {
     private static string $envFile = __DIR__ . '/../.env';
 
     // Read API keys from .env - returns true/false for keys that have values or not
-    public static function getApiKeys($keyNames = ['FINNHUB_API_KEY', 'TWELVE_DATA_API_KEY', 'DEEPSEEK_API_KEY', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'TELEGRAM_WEBHOOK_SECRET', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'FACEBOOK_APP_ID', 'FACEBOOK_APP_SECRET', 'APPLE_CLIENT_ID', 'APPLE_TEAM_ID', 'APPLE_KEY_ID', 'APPLE_PRIVATE_KEY', 'PAYMENTO_API_KEY', 'PAYMENTO_SECRET_KEY'])
+    public static function getApiKeys($keyNames = ['FINNHUB_API_KEY', 'TWELVE_DATA_API_KEY', 'DEEPSEEK_API_KEY', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'TELEGRAM_WEBHOOK_SECRET', 'TURNSTILE_SITE_KEY', 'TURNSTILE_SECRET_KEY', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'FACEBOOK_APP_ID', 'FACEBOOK_APP_SECRET', 'APPLE_CLIENT_ID', 'APPLE_TEAM_ID', 'APPLE_KEY_ID', 'APPLE_PRIVATE_KEY', 'PAYMENTO_API_KEY', 'PAYMENTO_SECRET_KEY'])
     {
         if (!file_exists(self::$envFile)) {
             Response::error(".env file not found", 500);

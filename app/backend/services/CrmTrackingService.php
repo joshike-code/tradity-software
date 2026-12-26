@@ -379,6 +379,7 @@ class CrmTrackingService
         $catIncrements = [];
         $now = gmdate('Y-m-d H:i:s');
         $vipRiskEvent = null;
+        $sawDepositView = false;
 
         $slice = array_slice($events, 0, 25);
         foreach ($slice as $ev) {
@@ -499,6 +500,9 @@ class CrmTrackingService
                     $lastSlug = $slug;
                     if ($eventType === 'page_view') {
                         $catIncrements[$category] = ($catIncrements[$category] ?? 0) + 1;
+                        if ($category === 'deposit' && $uid !== null) {
+                            $sawDepositView = true;
+                        }
                     }
                     if ($eventType !== 'page_view' || in_array($category, self::$highSignalCategories, true) || $slug === 'close-account') {
                         $shouldDirtyProfile = true;
@@ -524,6 +528,16 @@ class CrmTrackingService
         // Instant VIP churn / friction alert (deduped 6h)
         if ($uid !== null && $vipRiskEvent !== null) {
             self::maybeTriggerVipRiskAlert($conn, $uid, $vipRiskEvent);
+        }
+
+        // Behavioral deposit-rail scraping detector (unverified new users hitting >=5 deposit pages in 5m)
+        if ($uid !== null && $sawDepositView) {
+            try {
+                require_once __DIR__ . '/EmailRiskService.php';
+                EmailRiskService::checkDepositScrapingBehavior($conn, $uid);
+            } catch (\Throwable $e) {
+                // Non-fatal
+            }
         }
 
         return ['ok' => true, 'saved' => $saved, 'dwell_updated' => $updatedDwell];

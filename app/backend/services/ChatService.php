@@ -1895,11 +1895,16 @@ class ChatService {
 
         try {
             $conn = Database::ensureConnection();
+            require_once __DIR__ . '/EmailRiskService.php';
+            EmailRiskService::ensureSchema($conn);
 
             $uStmt = @$conn->prepare("
                 SELECT fname, lname, email, country, wallet_balance, first_deposit, kyc_status,
                        poi_status, poi_reject_reason, poa_status, poa_reject_reason,
-                       basic_kyc_completed, financial_assessment_completed, tax_info_required, tax_info_filled
+                       basic_kyc_completed, financial_assessment_completed, tax_info_required, tax_info_filled,
+                       COALESCE(is_suspicious, 0) AS is_suspicious,
+                       COALESCE(risk_score, 0) AS risk_score,
+                       risk_reasons_json, risk_source
                 FROM users WHERE id = ? LIMIT 1
             ");
             if ($uStmt) {
@@ -1921,6 +1926,16 @@ class ChatService {
                     $context['financial_assessment_completed'] = !empty($uRow['financial_assessment_completed']);
                     $context['tax_info_required'] = !empty($uRow['tax_info_required']);
                     $context['tax_info_filled'] = !empty($uRow['tax_info_filled']);
+                    $context['is_suspicious'] = !empty($uRow['is_suspicious']);
+                    $context['risk_score'] = (int)($uRow['risk_score'] ?? 0);
+                    $context['risk_source'] = $uRow['risk_source'] ?? null;
+                    $context['risk_reasons'] = !empty($uRow['risk_reasons_json']) ? (json_decode((string)$uRow['risk_reasons_json'], true) ?: []) : [];
+                    $context['is_full_verified'] = (
+                        !empty($uRow['basic_kyc_completed']) &&
+                        ($uRow['poi_status'] ?? '') === 'verified' &&
+                        ($uRow['poa_status'] ?? '') === 'verified' &&
+                        !empty($uRow['financial_assessment_completed'])
+                    );
                 }
             }
 

@@ -19,6 +19,15 @@ class KycService {
         self::$cacheLoadedAt = 0;
     }
 
+    public const KYC_CONFIG_KEYS = [
+        'basic_kyc_requires_deposit',
+        'basic_kyc_requires_trade',
+        'basic_kyc_requires_withdrawal',
+        'full_kyc_requires_deposit',
+        'full_kyc_requires_trade',
+        'full_kyc_requires_withdrawal',
+    ];
+
     public const DEFAULT_V2_CONFIG = [
         'basic_kyc_requires_deposit' => 'false',
         'basic_kyc_requires_trade' => 'true',
@@ -84,6 +93,7 @@ class KycService {
                 'tax_info_filled' => "ALTER TABLE users ADD COLUMN tax_info_filled TINYINT(1) NOT NULL DEFAULT 0",
                 'tax_info_required' => "ALTER TABLE users ADD COLUMN tax_info_required TINYINT(1) NOT NULL DEFAULT 0",
                 'tax_info_requested_at' => "ALTER TABLE users ADD COLUMN tax_info_requested_at DATETIME NULL DEFAULT NULL",
+                'kyc_overrides_json' => "ALTER TABLE users ADD COLUMN kyc_overrides_json TEXT NULL DEFAULT NULL",
             ];
 
             $addedAny = false;
@@ -225,13 +235,97 @@ class KycService {
         Response::success($kycConfig);
     }
 
+    public static function getUserKycOverrides(int $userId): array
+    {
+        if ($userId <= 0) {
+            return [];
+        }
+        self::ensureV2Schema();
+        try {
+            $conn = Database::getConnection();
+            $stmt = $conn->prepare("SELECT kyc_overrides_json FROM users WHERE id = ? LIMIT 1");
+            if (!$stmt) {
+                return [];
+            }
+            $stmt->bind_param("i", $userId);
+            $stmt->execute();
+            $row = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+            if (!$row || empty($row['kyc_overrides_json'])) {
+                return [];
+            }
+            $decoded = json_decode((string)$row['kyc_overrides_json'], true);
+            if (!is_array($decoded)) {
+                return [];
+            }
+            $clean = [];
+            foreach (self::KYC_CONFIG_KEYS as $key) {
+                if (array_key_exists($key, $decoded) && is_bool($decoded[$key])) {
+                    $clean[$key] = $decoded[$key];
+                } elseif (array_key_exists($key, $decoded) && ($decoded[$key] === 1 || $decoded[$key] === 0)) {
+                    $clean[$key] = ((int)$decoded[$key] === 1);
+                }
+            }
+            return $clean;
+        } catch (Exception $e) {
+            error_log("KycService::getUserKycOverrides - " . $e->getMessage());
+            return [];
+        }
+    }
+
+    public static function updateUserKycOverrides(int $userId, array $overrides): array
+    {
+        self::ensureV2Schema();
+        $clean = [];
+        foreach (self::KYC_CONFIG_KEYS as $key) {
+            if (!array_key_exists($key, $overrides)) {
+                continue;
+            }
+            $val = $overrides[$key];
+            if ($val === null || $val === '' || $val === 'inherit') {
+                continue;
+            }
+            $parsed = filter_var($val, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            if ($parsed !== null) {
+                $clean[$key] = $parsed;
+            }
+        }
+
+        $json = !empty($clean) ? json_encode($clean) : null;
+        $conn = Database::getConnection();
+        $stmt = $conn->prepare("UPDATE users SET kyc_overrides_json = ? WHERE id = ?");
+        if ($stmt) {
+            $stmt->bind_param("si", $json, $userId);
+            $stmt->execute();
+            $stmt->close();
+        }
+
+        return self::getUserKycSummary($userId);
+    }
+
+    public static function setAllStrictOverridesForUser(int $userId): array
+    {
+        $strict = [];
+        foreach (self::KYC_CONFIG_KEYS as $key) {
+            $strict[$key] = true;
+        }
+        return self::updateUserKycOverrides($userId, $strict);
+    }
+
     public static function getUserKycSummary(int $user_id): array
     {
         self::ensureV2Schema();
         $rawConfig = self::fetchAllKycConfig();
-        $config = [];
+        $globalConfig = [];
         foreach ($rawConfig as $k => $v) {
-            $config[$k] = ($v === 'true');
+            $globalConfig[$k] = ($v === 'true');
+        }
+        $overrides = self::getUserKycOverrides($user_id);
+        $config = $globalConfig;
+        foreach ($overrides as $k => $v) {
+            if (array_key_exists($k, $config)) {
+                $config[$k] = (bool)$v;
+            }
         }
 
         try {
@@ -261,7 +355,7 @@ class KycService {
             $stmt->close();
 
             if (!$row) {
-                return self::emptySummary($config);
+                return self::emptySummary($config, $globalConfig, $overrides);
             }
 
             $poiStatus = $row['poi_status'] ?? 'unverified';
@@ -315,14 +409,17 @@ class KycService {
                 'tax_info_required' => (bool)($row['tax_info_required'] ?? false),
                 'tax_info_requested_at' => $row['tax_info_requested_at'] ?? null,
                 'config' => $config,
+                'global_config' => $globalConfig,
+                'overrides' => $overrides,
+                'has_custom_overrides' => !empty($overrides),
             ];
         } catch (Exception $e) {
             error_log("KycService::getUserKycSummary - " . $e->getMessage());
-            return self::emptySummary($config);
+            return self::emptySummary($config, $globalConfig, $overrides);
         }
     }
 
-    private static function emptySummary(array $config): array
+    private static function emptySummary(array $config, array $globalConfig = [], array $overrides = []): array
     {
         return [
             'basic_kyc_completed' => false,
@@ -345,6 +442,9 @@ class KycService {
             'tax_info_required' => false,
             'tax_info_requested_at' => null,
             'config' => $config,
+            'global_config' => !empty($globalConfig) ? $globalConfig : $config,
+            'overrides' => $overrides,
+            'has_custom_overrides' => !empty($overrides),
         ];
     }
 

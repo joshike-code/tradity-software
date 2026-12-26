@@ -14,8 +14,8 @@ require_once __DIR__ . '/../middleware/Validator.php';
 
 class PaymentWalletsController {
 
-    public static function getWallets(bool $forUser = false) {
-        PaymentWalletsService::getAllWallets(false, $forUser);
+    public static function getWallets(bool $forUser = false, bool $redactAddresses = false, ?string $kycError = null) {
+        PaymentWalletsService::getAllWallets(false, $forUser, $redactAddresses, $kycError);
     }
 
     public static function getSelectWallet($id) {

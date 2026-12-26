@@ -291,7 +291,10 @@ class CrmFeedService
         $statusFilter = $tab === 'snoozed' ? "status = 'snoozed'" : "status = 'open'";
         try {
             $aiRes = $conn->query(
-                "SELECT a.*, u.fname, u.lname, u.email
+                "SELECT a.*, u.fname, u.lname, u.email,
+                        COALESCE(u.is_suspicious, 0) AS user_is_suspicious,
+                        COALESCE(u.risk_score, 0) AS user_risk_score,
+                        u.risk_source AS user_risk_source
                  FROM crm_action_items a
                  LEFT JOIN users u ON u.id = a.user_id
                  WHERE a.{$statusFilter}
@@ -351,11 +354,16 @@ class CrmFeedService
         if (!empty($userIds)) {
             $idList = implode(',', array_map('intval', array_keys($userIds)));
             $prRes = $conn->query(
-                "SELECT user_id, lifecycle_stage, wallet_balance, net_deposits, active_plan_slug, plan_status,
-                        recommended_plan_slug, plan_funding_gap, plan_readiness_score, last_page_slug, churn_risk_score,
-                        demo_trades_count, demo_wins_count, demo_net_pnl, deposit_readiness_score, expansion_readiness_score,
-                        active_plan_funded, active_plan_profit, active_plan_days_left, conversion_track
-                 FROM crm_client_profiles WHERE user_id IN ({$idList})"
+                "SELECT p.user_id, p.lifecycle_stage, p.wallet_balance, p.net_deposits, p.active_plan_slug, p.plan_status,
+                        p.recommended_plan_slug, p.plan_funding_gap, p.plan_readiness_score, p.last_page_slug, p.churn_risk_score,
+                        p.demo_trades_count, p.demo_wins_count, p.demo_net_pnl, p.deposit_readiness_score, p.expansion_readiness_score,
+                        p.active_plan_funded, p.active_plan_profit, p.active_plan_days_left, p.conversion_track,
+                        COALESCE(u.is_suspicious, 0) AS is_suspicious,
+                        COALESCE(u.risk_score, 0) AS risk_score,
+                        u.risk_source
+                 FROM crm_client_profiles p
+                 LEFT JOIN users u ON u.id = p.user_id
+                 WHERE p.user_id IN ({$idList})"
             );
             if ($prRes) {
                 while ($pr = $prRes->fetch_assoc()) {

@@ -13,12 +13,18 @@ require_once __DIR__ . '/../core/response.php';
 require_once __DIR__ . '/../middleware/AuthMiddleware.php';
 require_once __DIR__ . '/../core/SanitizationService.php';
 require_once __DIR__ . '/../controllers/WithdrawController.php';
+require_once __DIR__ . '/../services/RateLimitService.php';
 
 $user = AuthMiddleware::handle(['user']);
 $user_id = $user->user_id;
 
 switch ($_SERVER['REQUEST_METHOD']) {
     case 'POST':
+        $ip = RateLimitService::getClientIp();
+        RateLimitService::enforce('withdraw_post', [
+            ['key' => 'user:' . $user_id, 'max' => 10, 'window' => 60],
+            ['key' => 'ip:' . $ip, 'max' => 20, 'window' => 60],
+        ], ['identifier' => (string)$user_id]);
         $rawBody = json_decode(file_get_contents("php://input"), true);
         $rawMethod = $_GET['method'] ?? (is_array($rawBody) ? ($rawBody['method'] ?? '') : '');
         $method = strtolower(trim((string)SanitizationService::sanitizeParam($rawMethod)));
